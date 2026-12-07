@@ -56,9 +56,9 @@ The adapter computes a few convenience states from the raw payload, so scripts d
 
 | State | Meaning |
 | --- | --- |
-| `running` | A program is in progress. `PAUSED` and `DELAYED_START` count as running. |
-| `finishTime` | Estimated end of the running program, in milliseconds since the epoch. Empty when no program is running. Only rewritten when the estimate moves by more than a minute. |
-| `cycleFinished` | `true` for the single update in which a program finished. Trigger on the change to `true`. |
+| `running` | A program is in progress. `PAUSED`, `DELAYED_START`, `PREHEATING`, `RINSE_HOLD` and `WRINKLE_GUARD` count as running. |
+| `finishTime` | Estimated end of the running program, in milliseconds since the epoch. Empty when no program is running or the appliance reports no remaining time - an oven only does once a cooking duration is set on the appliance; a kitchen timer does not reach the cloud. Only rewritten when the estimate moves by more than a minute. |
+| `cycleFinished` | `true` for the single update in which a program stopped. Trigger on the change to `true`. It does not tell whether the program completed or was aborted by hand: the appliance reports both the same way, so do not use it as "the food is ready". |
 
 ## Changelog
 
