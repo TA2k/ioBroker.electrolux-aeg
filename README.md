@@ -61,8 +61,7 @@ The adapter computes a few convenience states from the raw payload, so scripts d
 | `cycleFinished` | `true` for the single update in which a program stopped. Trigger on the change to `true`. It does not tell whether the program completed or was aborted by hand: the appliance reports both the same way, so do not use it as "the food is ready". |
 
 ## Changelog
-
-### **WORK IN PROGRESS**
+### 1.0.1 (2026-12-07)
 - A failed login now says what to check instead of "Login failed #1" or "Login failed #2": a wrong email or password or the wrong app, another account problem, or no answer from the account service, each with the restart that follows.
 - Added a **Test login** button to the settings page. It checks email, password and the app with the values on the page before saving. The page also shows whether the instance is connected.
 - Updated axios to 1.22.0 and ws to 8.23.1.
@@ -100,11 +99,6 @@ The adapter computes a few convenience states from the raw payload, so scripts d
 - Exclude `CHANGELOG_OLD.md` and test files from npm publishing.
 - Tighten object ID sanitization to replace commas.
 - Remove stale commented-out logout code and document raw/sanitized appliance ID mapping.
-
-### 0.0.11 (2026-07-03)
-
-- Republish the latest repository review fixes with npm provenance.
-- Remove obsolete ESLint and Prettier dependencies after migrating to `@iobroker/eslint-config`.
 
 Older changes are documented in [CHANGELOG_OLD.md](CHANGELOG_OLD.md).
 

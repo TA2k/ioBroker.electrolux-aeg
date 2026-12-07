@@ -1,8 +1,21 @@
 {
   "common": {
     "name": "electrolux-aeg",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "news": {
+      "1.0.1": {
+        "en": "a failed login says what to check, a Test login button on the settings page, updated axios and ws",
+        "de": "eine fehlgeschlagene Anmeldung sagt, was zu prüfen ist, Button „Test login“ auf der Einstellungsseite, axios und ws aktualisiert",
+        "ru": "при неудачном входе сообщается, что нужно проверить, кнопка «Test login» на странице настроек, обновлены axios и ws",
+        "pt": "um login com falha indica o que verificar, botão \"Test login\" na página de configurações, axios e ws atualizados",
+        "nl": "een mislukte aanmelding zegt wat je moet controleren, knop \"Test login\" op de instellingenpagina, axios en ws bijgewerkt",
+        "fr": "une connexion échouée indique ce qu'il faut vérifier, bouton « Test login » sur la page des paramètres, axios et ws mis à jour",
+        "it": "un login non riuscito indica cosa controllare, pulsante \"Test login\" nella pagina delle impostazioni, axios e ws aggiornati",
+        "es": "un inicio de sesión fallido indica qué comprobar, botón \"Test login\" en la página de ajustes, axios y ws actualizados",
+        "pl": "nieudane logowanie mówi, co sprawdzić, przycisk „Test login” na stronie ustawień, zaktualizowano axios i ws",
+        "uk": "невдалий вхід повідомляє, що перевірити, кнопка «Test login» на сторінці налаштувань, оновлено axios і ws",
+        "zh-cn": "登录失败时会提示需要检查的内容，设置页面新增“Test login”按钮，更新了 axios 和 ws"
+      },
       "1.0.0": {
         "en": "breaking object tree cleanup, derived and writable control states, session reuse after a restart, WebSocket pushes now feed the status tree, and hardened logging and error handling",
         "de": "aufgeräumter Objektbaum mit Breaking Changes, abgeleitete und schreibbare Control-States, Sitzung wird nach einem Neustart weiterverwendet, WebSocket-Pushes schreiben in den Status-Baum, und gehärtetes Logging und Fehlerbehandlung",
@@ -80,19 +93,6 @@
         "pl": "poprawki migracji 0.0.9 opublikowane ponownie z npm provenance; oczyszczono identyfikatory obiektów, usunięto stare drzewa po migracji i dodano bezpieczniejsze odpytywanie chmury",
         "uk": "виправлення міграції 0.0.9 повторно опубліковано з npm provenance; очищено ідентифікатори об'єктів, старі дерева видаляються після міграції, додано безпечніше опитування хмари",
         "zh-cn": "使用 npm provenance 重新发布 0.0.9 迁移修复；清理设备对象 ID，迁移后删除旧对象树，并改进云端轮询安全性"
-      },
-      "0.0.9": {
-        "en": "sanitized appliance object ids; old unsanitized object trees are removed after migration; added request timeouts, non-overlapping polling and redacted token logs",
-        "de": "Geräte-Objekt-IDs bereinigt; alte nicht bereinigte Objektbäume werden nach der Migration entfernt; Request-Timeouts, überlappungsfreies Polling und geschwärzte Token-Logs hinzugefügt",
-        "ru": "идентификаторы объектов устройств очищены; старые неочищенные деревья объектов удаляются после миграции; добавлены тайм-ауты запросов, опрос без наложений и скрытие токенов в журналах",
-        "pt": "IDs de objeto dos aparelhos sanitizados; árvores de objetos antigas não sanitizadas são removidas após a migração; adicionados timeouts de requisição, polling sem sobreposição e logs de token redigidos",
-        "nl": "apparaat-object-ID's opgeschoond; oude niet-opgeschoonde objectbomen worden na migratie verwijderd; request-time-outs, niet-overlappende polling en afgeschermde tokenlogs toegevoegd",
-        "fr": "identifiants d'objets d'appareils assainis; les anciens arbres d'objets non assainis sont supprimés après migration; ajout de délais de requête, d'un polling sans chevauchement et de journaux de jetons masqués",
-        "it": "ID oggetto degli apparecchi sanificati; i vecchi alberi oggetto non sanificati vengono rimossi dopo la migrazione; aggiunti timeout richieste, polling senza sovrapposizioni e log token redatti",
-        "es": "IDs de objeto de electrodomésticos saneados; los árboles de objetos antiguos sin sanear se eliminan tras la migración; añadidos timeouts de petición, sondeo sin solapamiento y logs de tokens redactados",
-        "pl": "oczyszczono identyfikatory obiektów urządzeń; stare nieoczyszczone drzewa obiektów są usuwane po migracji; dodano limity czasu żądań, niepokrywające się odpytywanie i ukrywanie tokenów w logach",
-        "uk": "ідентифікатори об'єктів пристроїв очищено; старі неочищені дерева об'єктів видаляються після міграції; додано тайм-аути запитів, опитування без накладання та приховання токенів у журналах",
-        "zh-cn": "清理了设备对象 ID；迁移后会删除旧的未清理对象树；添加请求超时、无重叠轮询和令牌日志脱敏"
       }
     },
     "titleLang": {
