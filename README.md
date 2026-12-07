@@ -65,6 +65,7 @@ The adapter computes a few convenience states from the raw payload, so scripts d
 ### **WORK IN PROGRESS**
 - A failed login now says what to check instead of "Login failed #1" or "Login failed #2": a wrong email or password or the wrong app, another account problem, or no answer from the account service, each with the restart that follows.
 - Added a **Test login** button to the settings page. It checks email, password and the app with the values on the page before saving. The page also shows whether the instance is connected.
+- Updated axios to 1.22.0 and ws to 8.23.1.
 
 ### 1.0.0 (2026-09-04)
 
