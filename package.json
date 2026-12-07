@@ -22,10 +22,10 @@
   },
   "dependencies": {
     "@iobroker/adapter-core": "^3.4.3",
-    "axios": "^1.21.1",
+    "axios": "^1.22.0",
     "json2iob": "^2.6.28",
     "strict-uri-encode": "^2.0.0",
-    "ws": "^8.22.2"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@alcalzone/release-script": "^5.2.1",
@@ -36,8 +36,8 @@
     "@iobroker/eslint-config": "^2.3.4",
     "@iobroker/testing": "^6.3.4",
     "@tsconfig/node22": "^22.0.7",
-    "@types/node": "^22.20.5",
-    "globals": "^17.14.0",
+    "@types/node": "^22.20.7",
+    "globals": "^17.15.0",
     "typescript": "~6.0.3"
   },
   "overrides": {
