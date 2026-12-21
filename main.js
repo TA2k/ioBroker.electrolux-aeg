@@ -24,6 +24,7 @@ const {
 const { DERIVED_STATES, deriveStatus, metricsToReported } = require('./lib/derived');
 const { emptyShadowKeys, migrateDevice, removeCollapsedValueChannels } = require('./lib/migrations');
 const { FORBIDDEN_CHARS, sanitizeJsonKeys, sanitizeObjectId, stringifyRedactedData } = require('./lib/objectIds');
+const { healthFindings } = require('./lib/health');
 const { DEFAULT_URLS } = require('./lib/regionUrls');
 const { BASE_REMOTE_COMMANDS, buildRemoteStates } = require('./lib/remoteCommands');
 const { loadSession, saveSession, clearSession } = require('./lib/sessionStore');
@@ -70,7 +71,9 @@ class ElectroluxAeg extends utils.Adapter {
     this.on('unload', this.onUnload.bind(this));
     this.on('message', obj => {
       this.onMessage(obj).catch(error => {
-        this.log.error('Could not answer the settings page: ' + ((error && error.message) || String(error)));
+        this.log.error(
+          'Could not answer the message ' + (obj && obj.command) + ': ' + ((error && error.message) || String(error)),
+        );
       });
     });
     this.deviceArray = []; // Raw appliance IDs for API calls.
@@ -80,6 +83,13 @@ class ElectroluxAeg extends utils.Adapter {
     this.capabilityIdMap = {}; // Full control state ID -> {container, key, kind, constValue}.
     this.controlStates = {}; // Sanitized ioBroker ID -> readable control states of that device.
     this.stateMetaDone = new Set(); // Object ids that already received role and unit.
+    // What the page "Health" of admin is told, see lib/health.js.
+    /** @type {import('./lib/health').ConfigProblem | null} */
+    this.configProblem = null;
+    /** @type {import('./lib/health').LoginProblem | null} */
+    this.loginProblem = null;
+    this.applianceNames = {}; // Sanitized ioBroker ID -> name from the appliance list.
+    this.connectionStates = {}; // Sanitized ioBroker ID -> last reported connectionState.
     this.urls = { ...DEFAULT_URLS }; // European endpoints, see lib/regionUrls.js.
     this.FORBIDDEN_CHARS = FORBIDDEN_CHARS; // Read by json2iob.
     this.json2iob = new Json2iob(this);
@@ -159,10 +169,12 @@ class ElectroluxAeg extends utils.Adapter {
       this.log.error(
         'Unknown appliance brand "' + this.config.type + '", expected one of: ' + Object.keys(BRANDS).join(', '),
       );
+      this.configProblem = 'brand';
       return false;
     }
     if (!this.config.username || !this.config.password) {
       this.log.error('Please set username and password in the instance settings');
+      this.configProblem = 'credentials';
       return false;
     }
     return true;
@@ -447,6 +459,10 @@ class ElectroluxAeg extends utils.Adapter {
    * @param {any} data - appliance payload
    */
   async applyStatus(id, data) {
+    // Only appliances of the list: a push for any other id must not grow the map.
+    if (data && data.connectionState !== undefined && Object.hasOwn(this.applianceNames, id)) {
+      this.connectionStates[id] = data.connectionState;
+    }
     if (data && data.properties) {
       // See migrateDevice(): the timestamps freeze, the pending half stays empty.
       delete data.properties.metadata;
@@ -683,7 +699,7 @@ class ElectroluxAeg extends utils.Adapter {
       })
       .catch(error => {
         this.logRequestError('Login request failed', error);
-        this.log.error(LOGIN_FAILURE_HINTS[classifyLoginAnswer(undefined, error)] || LOGIN_FAILURE_HINTS.failed);
+        this.reportLoginFailure(classifyLoginAnswer(undefined, error));
       });
     if (!loginResponse) {
       this.setStateChanged('info.connection', false, true);
@@ -694,7 +710,7 @@ class ElectroluxAeg extends utils.Adapter {
       // Gigya can also report a wrong user name or password as a body without a
       // session instead of a rejected request.
       this.reportUnusableResponse('Login failed, the answer carries no session', loginResponse);
-      this.log.error(LOGIN_FAILURE_HINTS[classifyLoginAnswer(loginResponse)] || LOGIN_FAILURE_HINTS.failed);
+      this.reportLoginFailure(classifyLoginAnswer(loginResponse));
       this.setStateChanged('info.connection', false, true);
       return;
     }
@@ -733,11 +749,13 @@ class ElectroluxAeg extends utils.Adapter {
       this.log.error(
         'Login failed: the account service accepted the password but handed out no login token. Restart the instance; if this repeats, the error above shows the answer of the cloud.',
       );
+      this.loginProblem = 'incomplete';
       this.setStateChanged('info.connection', false, true);
       return;
     }
     if (!jwt.id_token) {
       this.reportUnusableResponse('Login failed, the answer carries no id_token', jwt);
+      this.loginProblem = 'incomplete';
       this.setStateChanged('info.connection', false, true);
       return;
     }
@@ -754,17 +772,31 @@ class ElectroluxAeg extends utils.Adapter {
         const session = normalizeSession(res.data);
         if (!session || !session.accessToken) {
           this.reportUnusableResponse('Login failed, the answer carries no access token', res.data);
+          this.loginProblem = 'incomplete';
           this.setStateChanged('info.connection', false, true);
           return;
         }
         this.session = session;
         this.log.info('Login successful');
+        this.loginProblem = null;
         this.storeSession();
         this.setStateChanged('info.connection', true, true);
       })
       .catch(error => {
         this.logRequestError('Token exchange failed', error);
+        this.loginProblem = 'incomplete';
       });
+  }
+
+  /**
+   * Log what to check after a refused Gigya login, and keep it for the page "Health".
+   *
+   * @param {ReturnType<typeof classifyLoginAnswer>} outcome
+   */
+  reportLoginFailure(outcome) {
+    const problem = outcome === 'ok' ? 'failed' : outcome;
+    this.log.error(LOGIN_FAILURE_HINTS[problem]);
+    this.loginProblem = problem;
   }
 
   async getDeviceList() {
@@ -797,10 +829,12 @@ class ElectroluxAeg extends utils.Adapter {
 
         this.deviceArray.push(rawId);
         this.deviceIdMap[id] = rawId;
+        const name = (device.applianceData && device.applianceData.applianceName) || rawId;
+        this.applianceNames[id] = String(name);
         await this.extendObject(id, {
           type: 'device',
           common: {
-            name: (device.applianceData && device.applianceData.applianceName) || rawId,
+            name: name,
           },
           native: {},
         });
@@ -1046,6 +1080,7 @@ class ElectroluxAeg extends utils.Adapter {
         this.logDebugData(res.data);
         this.session = normalizeSession(res.data);
         this.log.debug('Refresh Token successful');
+        this.loginProblem = null;
         this.storeSession();
         if (this.unloading) {
           // A refresh that was already in flight when the adapter stopped must not
@@ -1063,7 +1098,13 @@ class ElectroluxAeg extends utils.Adapter {
       .catch(error => {
         this.logRequestError('Could not refresh the token', error);
         this.setStateChanged('info.connection', false, true);
-        return { ok: false, status: error.response ? error.response.status : error.code || 'error' };
+        const status = error.response ? error.response.status : error.code || 'error';
+        // Only a rejected token is a dead session, as in restoreSession(): nothing logs in
+        // again after it, while a rate limit or a network problem passes with a later refresh.
+        if (status === 400 || status === 401) {
+          this.loginProblem = 'sessionRejected';
+        }
+        return { ok: false, status: status };
       });
   }
 
@@ -1123,17 +1164,37 @@ class ElectroluxAeg extends utils.Adapter {
   }
 
   /**
-   * Answers the "Test login" button of the settings page. Only the Gigya login is tried, with the
-   * values typed into the page, so a wrong email, password or app shows up before saving. The
-   * running session is not touched, and neither the password nor the answer is logged.
+   * Answers `getHealth` of admin (page "Health", admin 8.4.0 and later) from what the adapter
+   * knows right now, and the "Test login" button of the settings page. The login test tries only
+   * the Gigya login, with the values typed into the page, so a wrong email, password or app shows
+   * up before saving. The running session is not touched, and neither the password nor the
+   * answer is logged.
    *
    * @param {ioBroker.Message} obj
    */
   async onMessage(obj) {
-    if (!obj || !obj.callback || obj.command !== 'testLogin') {
+    if (!obj || !obj.callback) {
       return;
     }
     const reply = answer => this.sendTo(obj.from, obj.command, answer, obj.callback);
+    if (obj.command === 'getHealth') {
+      // The message carries only the system language; the findings bring English and German.
+      reply(
+        healthFindings({
+          configProblem: this.configProblem,
+          loginProblem: this.loginProblem,
+          appliances: Object.keys(this.applianceNames).map(id => ({
+            subject: this.namespace + '.' + id,
+            name: this.applianceNames[id],
+            connectionState: this.connectionStates[id],
+          })),
+        }),
+      );
+      return;
+    }
+    if (obj.command !== 'testLogin') {
+      return;
+    }
     const message =
       obj.message && typeof obj.message === 'object' ? /** @type {Record<string, unknown>} */ (obj.message) : {};
     const username = typeof message.username === 'string' ? message.username.trim() : '';

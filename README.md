@@ -60,7 +60,14 @@ The adapter computes a few convenience states from the raw payload, so scripts d
 | `finishTime` | Estimated end of the running program, in milliseconds since the epoch. Empty when no program is running or the appliance reports no remaining time - an oven only does once a cooking duration is set on the appliance; a kitchen timer does not reach the cloud. Only rewritten when the estimate moves by more than a minute. |
 | `cycleFinished` | `true` for the single update in which a program stopped. Trigger on the change to `true`. It does not tell whether the program completed or was aborted by hand: the appliance reports both the same way, so do not use it as "the food is ready". |
 
+## System health
+
+From admin 8.4.0 on, the page **Health** in admin also lists what only this adapter knows: settings it cannot start with, a login the cloud refused or a session it no longer accepts (each with what to do), and every appliance the cloud reports as disconnected. A finding disappears as soon as the problem is gone.
+
 ## Changelog
+### **WORK IN PROGRESS**
+- The page **Health** of admin 8.4.0 and later now shows settings the adapter cannot start with, a failed login or a session the cloud no longer accepts, and appliances that are not connected to the cloud.
+
 ### 1.0.1 (2026-12-07)
 - A failed login now says what to check instead of "Login failed #1" or "Login failed #2": a wrong email or password or the wrong app, another account problem, or no answer from the account service, each with the restart that follows.
 - Added a **Test login** button to the settings page. It checks email, password and the app with the values on the page before saving. The page also shows whether the instance is connected.

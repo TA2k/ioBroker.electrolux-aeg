@@ -145,6 +145,9 @@
     "connectionType": "cloud",
     "dataSource": "push",
     "messagebox": true,
+    "supportedMessages": {
+      "health": true
+    },
     "stopTimeout": 3000,
     "adminUI": {
       "config": "json"

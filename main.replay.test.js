@@ -253,6 +253,138 @@ describe('adapter flow with the live oven fixtures', () => {
     });
   });
 
+  describe('findings for the page "Health" of admin', () => {
+    /**
+     * @param {any} adapter
+     * @returns {Promise<any[]>}
+     */
+    async function getHealth(adapter) {
+      const before = adapter.sent.length;
+      await adapter.onMessage({ command: 'getHealth', message: { lang: 'de' }, from: 'system.adapter.admin.0', callback: { id: 7 } });
+      expect(adapter.sent).to.have.length(before + 1);
+      return adapter.sent[before];
+    }
+
+    it('reports nothing after a normal start', async () => {
+      const { adapter } = createTestAdapter();
+      await adapter.onReady();
+
+      expect(await getHealth(adapter)).to.deep.equal([]);
+    });
+
+    it('reports wrong credentials until a later login succeeds', async () => {
+      const { adapter, routes } = createTestAdapter({ routes: { 'accounts.login': { errorCode: 403042 } } });
+      await adapter.onReady();
+
+      const findings = await getHealth(adapter);
+      expect(findings).to.have.length(1);
+      expect(findings[0]).to.include({ check: 'login', severity: 'error', lens: 'config' });
+      expect(findings[0].message.en).to.contain('Login rejected');
+
+      routes['accounts.login'] = { sessionInfo: { sessionToken: 't', sessionSecret: Buffer.from('s').toString('base64') } };
+      await /** @type {any} */ (adapter).login();
+      expect(await getHealth(adapter)).to.deep.equal([]);
+    });
+
+    it('reports a login that stopped after the password was accepted', async () => {
+      const { adapter } = createTestAdapter({ routes: { 'authorization/api/v1/token': new Error('socket hang up') } });
+      await adapter.onReady();
+
+      expect((await getHealth(adapter)).map(finding => finding.message.en)).to.deep.equal([
+        'The account service accepted the password, but the cloud handed out no token. Restart the instance; if this repeats, the log shows the answer of the cloud.',
+      ]);
+    });
+
+    it('reports a missing password without asking the cloud', async () => {
+      const { adapter, requests } = createTestAdapter({ config: { password: '' } });
+      await adapter.onReady();
+
+      const findings = await getHealth(adapter);
+      expect(findings.map(finding => finding.check)).to.deep.equal(['config']);
+      expect(findings[0].message.en).to.contain('password is missing');
+      expect(requests).to.have.length(0);
+    });
+
+    it('reports a session the cloud rejects, and drops it after a working refresh', async () => {
+      const { adapter, routes: knownRoutes } = createTestAdapter();
+      const routes = /** @type {any} */ (knownRoutes);
+      await adapter.onReady();
+      const token = routes['authorization/api/v1/token'];
+
+      routes['authorization/api/v1/token'] = Object.assign(new Error('Request failed with status code 401'), { response: { status: 401, data: {} } });
+      await /** @type {any} */ (adapter).refreshToken();
+      const findings = await getHealth(adapter);
+      expect(findings).to.have.length(1);
+      expect(findings[0]).to.include({ check: 'login', lens: 'running' });
+      expect(findings[0].message.en).to.contain('no longer accepts the session');
+
+      routes['authorization/api/v1/token'] = token;
+      await /** @type {any} */ (adapter).refreshToken();
+      expect(await getHealth(adapter)).to.deep.equal([]);
+    });
+
+    it('does not report a refresh that failed for a passing reason', async () => {
+      const { adapter, routes: knownRoutes } = createTestAdapter();
+      const routes = /** @type {any} */ (knownRoutes);
+      await adapter.onReady();
+
+      routes['authorization/api/v1/token'] = Object.assign(new Error('timeout'), { code: 'ECONNABORTED' });
+      await /** @type {any} */ (adapter).refreshToken();
+      routes['authorization/api/v1/token'] = Object.assign(new Error('Too Many Requests'), { response: { status: 429, data: {} } });
+      await /** @type {any} */ (adapter).refreshToken();
+
+      expect(await getHealth(adapter)).to.deep.equal([]);
+    });
+
+    it('names an appliance while the cloud reports it disconnected', async () => {
+      const { adapter, routes } = createTestAdapter();
+      await adapter.onReady();
+
+      routes.appliance = { ...status, connectionState: 'disconnected' };
+      await adapter.updateDevices();
+      const findings = await getHealth(adapter);
+      expect(findings).to.have.length(1);
+      expect(findings[0]).to.include({ check: 'applianceOffline', severity: 'warning', lens: 'devices', subject: 'electrolux-aeg.0.' + SAFE_ID });
+      expect(findings[0].message.en).to.contain("'Backofen'");
+
+      routes.appliance = { ...status, connectionState: 'connected' };
+      await adapter.updateDevices();
+      expect(await getHealth(adapter)).to.deep.equal([]);
+    });
+
+    it('keeps the last connection state when a push does not carry one', async () => {
+      const { adapter, routes } = createTestAdapter();
+      await adapter.onReady();
+      routes.appliance = { ...status, connectionState: 'disconnected' };
+      await adapter.updateDevices();
+
+      await /** @type {any} */ (adapter).handleWebSocketMessage(
+        JSON.stringify({ Payload: { Appliances: [{ ApplianceId: RAW_ID, Metrics: [{ Name: 'displayTemperatureC', Value: 40 }] }] } }),
+      );
+
+      expect((await getHealth(adapter)).map(finding => finding.check)).to.deep.equal(['applianceOffline']);
+    });
+
+    it('does not track appliances outside the appliance list', async () => {
+      const { adapter } = createTestAdapter();
+      await adapter.onReady();
+
+      await /** @type {any} */ (adapter).handleWebSocketMessage(JSON.stringify({ applianceId: 'stranger', connectionState: 'disconnected' }));
+
+      expect(/** @type {any} */ (adapter).connectionStates).to.not.have.property('stranger');
+      expect(await getHealth(adapter)).to.deep.equal([]);
+    });
+
+    it('answers nothing to a getHealth without callback', async () => {
+      const { adapter } = createTestAdapter();
+      await adapter.onReady();
+
+      await /** @type {any} */ (adapter).onMessage({ command: 'getHealth', message: { lang: 'en' } });
+
+      expect(/** @type {any} */ (adapter).sent).to.have.length(0);
+    });
+  });
+
   describe('login test from the settings page', () => {
     /**
      * @param {any} adapter
