@@ -1,4 +1,9 @@
 # Older changes
+## 0.0.12 (2026-07-04)
+
+- Exclude `CHANGELOG_OLD.md` and test files from npm publishing.
+- Tighten object ID sanitization to replace commas.
+- Remove stale commented-out logout code and document raw/sanitized appliance ID mapping.
 
 ## 0.0.11 (2026-07-03)
 
@@ -24,7 +29,6 @@
 ## 0.0.6 (2025-12-09)
 
 - fix refresh token
-
 
 ## 0.0.5
 

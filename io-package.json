@@ -1,8 +1,21 @@
 {
   "common": {
     "name": "electrolux-aeg",
-    "version": "1.0.1",
+    "version": "1.1.0",
     "news": {
+      "1.1.0": {
+        "en": "the page \"Health\" of admin 8.4.0 and later shows invalid settings, a failed login and appliances without cloud connection",
+        "de": "die Seite „Health“ von Admin 8.4.0 und neuer zeigt ungültige Einstellungen, eine fehlgeschlagene Anmeldung und Geräte ohne Cloud-Verbindung",
+        "ru": "страница «Health» в admin 8.4.0 и новее показывает неверные настройки, неудачный вход и устройства без связи с облаком",
+        "pt": "a página \"Health\" do admin 8.4.0 ou mais recente mostra configurações inválidas, um login falhado e aparelhos sem ligação à nuvem",
+        "nl": "de pagina \"Health\" van admin 8.4.0 en nieuwer toont ongeldige instellingen, een mislukte aanmelding en apparaten zonder cloudverbinding",
+        "fr": "la page « Health » d'admin 8.4.0 et plus récent affiche les réglages invalides, un échec de connexion et les appareils sans connexion au cloud",
+        "it": "la pagina \"Health\" di admin 8.4.0 e successivi mostra impostazioni non valide, un accesso fallito e gli elettrodomestici senza connessione al cloud",
+        "es": "la página \"Health\" de admin 8.4.0 o posterior muestra ajustes no válidos, un inicio de sesión fallido y aparatos sin conexión a la nube",
+        "pl": "strona „Health” w admin 8.4.0 i nowszym pokazuje nieprawidłowe ustawienia, nieudane logowanie i urządzenia bez połączenia z chmurą",
+        "uk": "сторінка «Health» в admin 8.4.0 і новіших показує неправильні налаштування, невдалий вхід і пристрої без зв'язку з хмарою",
+        "zh-cn": "admin 8.4.0 及更高版本的“Health”页面显示无效设置、登录失败以及未连接云端的设备"
+      },
       "1.0.1": {
         "en": "a failed login says what to check, a Test login button on the settings page, updated axios and ws",
         "de": "eine fehlgeschlagene Anmeldung sagt, was zu prüfen ist, Button „Test login“ auf der Einstellungsseite, axios und ws aktualisiert",
@@ -80,19 +93,6 @@
         "pl": "poprawki przeglądu repozytorium latest opublikowane ponownie z npm provenance oraz usunięto przestarzałe zależności ESLint i Prettier",
         "uk": "виправлення перевірки latest-репозиторію повторно опубліковано з npm provenance та очищено застарілі залежності ESLint і Prettier",
         "zh-cn": "使用 npm provenance 重新发布 latest 仓库审核修复，并清理过时的 ESLint 和 Prettier 依赖"
-      },
-      "0.0.10": {
-        "en": "republished the 0.0.9 migration fixes with npm provenance; sanitized appliance object ids, removed old unsanitized object trees after migration and added safer cloud polling",
-        "de": "0.0.9-Migrationskorrekturen mit npm-Provenance neu veröffentlicht; Geräte-Objekt-IDs bereinigt, alte nicht bereinigte Objektbäume nach der Migration entfernt und sichereres Cloud-Polling ergänzt",
-        "ru": "повторно опубликованы исправления миграции 0.0.9 с npm provenance; очищены идентификаторы объектов устройств, старые неочищенные деревья объектов удаляются после миграции, добавлен более безопасный опрос облака",
-        "pt": "correções de migração 0.0.9 republicadas com proveniência npm; IDs de objeto dos aparelhos sanitizados, árvores antigas removidas após a migração e polling em nuvem mais seguro",
-        "nl": "0.0.9-migratiefixes opnieuw gepubliceerd met npm-provenance; apparaat-object-ID's opgeschoond, oude objectbomen na migratie verwijderd en veiligere cloudpolling toegevoegd",
-        "fr": "correctifs de migration 0.0.9 republiés avec la provenance npm; identifiants d'objets d'appareils assainis, anciens arbres supprimés après migration et polling cloud plus sûr",
-        "it": "correzioni di migrazione 0.0.9 ripubblicate con provenienza npm; ID oggetto sanificati, vecchi alberi rimossi dopo la migrazione e polling cloud più sicuro",
-        "es": "correcciones de migración 0.0.9 republicadas con procedencia npm; IDs de objeto saneados, árboles antiguos eliminados tras la migración y sondeo cloud más seguro",
-        "pl": "poprawki migracji 0.0.9 opublikowane ponownie z npm provenance; oczyszczono identyfikatory obiektów, usunięto stare drzewa po migracji i dodano bezpieczniejsze odpytywanie chmury",
-        "uk": "виправлення міграції 0.0.9 повторно опубліковано з npm provenance; очищено ідентифікатори об'єктів, старі дерева видаляються після міграції, додано безпечніше опитування хмари",
-        "zh-cn": "使用 npm provenance 重新发布 0.0.9 迁移修复；清理设备对象 ID，迁移后删除旧对象树，并改进云端轮询安全性"
       }
     },
     "titleLang": {

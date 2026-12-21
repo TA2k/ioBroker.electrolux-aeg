@@ -65,7 +65,7 @@ The adapter computes a few convenience states from the raw payload, so scripts d
 From admin 8.4.0 on, the page **Health** in admin also lists what only this adapter knows: settings it cannot start with, a login the cloud refused or a session it no longer accepts (each with what to do), and every appliance the cloud reports as disconnected. A finding disappears as soon as the problem is gone.
 
 ## Changelog
-### **WORK IN PROGRESS**
+### 1.1.0 (2026-12-21)
 - The page **Health** of admin 8.4.0 and later now shows settings the adapter cannot start with, a failed login or a session the cloud no longer accepts, and appliances that are not connected to the cloud.
 
 ### 1.0.1 (2026-12-07)
@@ -100,12 +100,6 @@ From admin 8.4.0 on, the page **Health** in admin also lists what only this adap
 ### 0.0.13 (2026-07-04)
 
 - Trim old `common.news` entries for repository review.
-
-### 0.0.12 (2026-07-04)
-
-- Exclude `CHANGELOG_OLD.md` and test files from npm publishing.
-- Tighten object ID sanitization to replace commas.
-- Remove stale commented-out logout code and document raw/sanitized appliance ID mapping.
 
 Older changes are documented in [CHANGELOG_OLD.md](CHANGELOG_OLD.md).
 
