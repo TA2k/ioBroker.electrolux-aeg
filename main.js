@@ -367,7 +367,7 @@ class ElectroluxAeg extends utils.Adapter {
     for (const collision of collisions) {
       this.log.warn(
         'Remote command "' +
-          collision.command +
+          collision.name +
           '" maps to the same object id as "' +
           collision.existing +
           '" (' +
@@ -408,24 +408,32 @@ class ElectroluxAeg extends utils.Adapter {
    * with it.
    *
    * @param {string} safeDeviceId - sanitized ioBroker device id
+   * @param {string|null} container - raw name of the container the command goes to, e.g. a cavity
    */
-  async warnIfRemoteControlDisabled(safeDeviceId) {
-    const state = await this.getStateAsync(safeDeviceId + '.status.properties.reported.remoteControl');
-    if (!state || state.val === undefined || state.val === null) {
-      return;
+  async warnIfRemoteControlDisabled(safeDeviceId, container) {
+    const paths = [['remoteControl']];
+    if (container) {
+      paths.push([container, 'remoteControl']);
     }
-    const value = state.val;
-    const disabled =
-      value === false ||
-      ['DISABLED', 'OFF', 'NOT_ENABLED', 'FALSE', 'TEMPORARY_LOCKED'].includes(String(value).toUpperCase());
-    if (disabled) {
-      this.log.warn(
-        'Remote control of ' +
-          safeDeviceId +
-          ' reports "' +
-          value +
-          '". The appliance will most likely ignore this command until remote start is armed on the device itself.',
-      );
+    for (const path of paths) {
+      const state = await this.getStateAsync(reportedId(safeDeviceId, path));
+      if (!state || state.val === undefined || state.val === null) {
+        continue;
+      }
+      const value = state.val;
+      const disabled =
+        value === false ||
+        ['DISABLED', 'OFF', 'NOT_ENABLED', 'FALSE', 'TEMPORARY_LOCKED'].includes(String(value).toUpperCase());
+      if (disabled) {
+        this.log.warn(
+          'Remote control of ' +
+            [safeDeviceId, ...path.slice(0, -1)].join(' ') +
+            ' reports "' +
+            value +
+            '". The appliance will most likely ignore this command until remote start is armed on the device itself.',
+        );
+        return;
+      }
     }
   }
 
@@ -606,20 +614,35 @@ class ElectroluxAeg extends utils.Adapter {
   }
 
   /**
+   * Apply the limits of a program that was just selected in ioBroker, so a temperature
+   * written right after it does not meet the limits of the previous one.
+   *
+   * @param {string} id - sanitized ioBroker device id
+   * @param {string|null} container - container the `program` capability sits in
+   * @param {string} program - selected program
+   */
+  async applySelectedProgram(id, container, program) {
+    for (const state of this.controlStates[id] || []) {
+      if (state.ranges && state.container === container) {
+        await this.applyProgramRange(state.objectId, state.ranges, program);
+      }
+    }
+  }
+
+  /**
    * Update the convenience states of the appliance and, on a double oven, of each cavity.
    *
    * @param {string} id - sanitized ioBroker device id
    * @param {any} data - appliance payload
    */
   async updateDerivedStates(id, data) {
-    await this.updateDerivedStatesOf(id + '.status.', data);
     const reported = data && data.properties && data.properties.reported;
+    if (!reported) {
+      return;
+    }
+    await this.writeDerivedStates(id, null, reported);
     for (const cavity of OVEN_CAVITIES) {
-      if (reported && reported[cavity]) {
-        await this.updateDerivedStatesOf(id + '.status.' + cavity + '_', {
-          properties: { reported: reported[cavity] },
-        });
-      }
+      await this.writeDerivedStates(id, cavity, reported[cavity]);
     }
   }
 
@@ -630,10 +653,15 @@ class ElectroluxAeg extends utils.Adapter {
    * The remaining time is not among them: `properties.reported.timeToEnd` already
    * carries it in seconds, with role and unit set by `applyStateMeta`.
    *
-   * @param {string} prefix - object id the state names are appended to
-   * @param {any} data - appliance payload
+   * @param {string} id - sanitized ioBroker device id
+   * @param {string|null} cavity - cavity the values belong to, null for the appliance itself
+   * @param {any} reported - reported values of the appliance or of the cavity
    */
-  async updateDerivedStatesOf(prefix, data) {
+  async writeDerivedStates(id, cavity, reported) {
+    if (!reported) {
+      return;
+    }
+    const prefix = id + '.status.' + (cavity ? cavity + '_' : '');
     if (!this.derivedState[prefix]) {
       // Restore the previous cycle state after an adapter restart, otherwise the
       // first payload after a restart would look like a fresh program end.
@@ -645,13 +673,14 @@ class ElectroluxAeg extends utils.Adapter {
       };
     }
 
-    const derived = deriveStatus(data, this.derivedState[prefix]);
+    const derived = deriveStatus(reported, this.derivedState[prefix]);
     if (!derived) {
       return;
     }
 
     for (const [key, common] of Object.entries(DERIVED_STATES)) {
-      await this.extendObject(prefix + key, { type: 'state', common: { ...common }, native: {} });
+      const name = cavity ? cavity + ': ' + common.name : common.name;
+      await this.extendObject(prefix + key, { type: 'state', common: { ...common, name }, native: {} });
     }
     for (const key of Object.keys(DERIVED_STATES)) {
       await this.setStateChangedAsync(prefix + key, derived[key], true);
@@ -1345,7 +1374,10 @@ class ElectroluxAeg extends utils.Adapter {
 
     /** @type {any} */
     let data;
+    /** @type {string|null} */
+    let target = null;
     if (capability) {
+      target = capability.container;
       let programUID;
       if (capability.container === 'userSelections') {
         const program = await this.getStateAsync(
@@ -1366,7 +1398,8 @@ class ElectroluxAeg extends utils.Adapter {
         await this.releaseButton(id);
         return;
       }
-      data = container ? { [container]: { executeCommand: command } } : { executeCommand: command };
+      target = container;
+      data = buildCommandPayload({ container, key: 'executeCommand', kind: 'plain' }, command);
       if (command === 'CustomCommand') {
         try {
           data = JSON.parse(String(state.val));
@@ -1377,7 +1410,7 @@ class ElectroluxAeg extends utils.Adapter {
       }
     }
 
-    await this.warnIfRemoteControlDisabled(safeDeviceId);
+    await this.warnIfRemoteControlDisabled(safeDeviceId, target);
     const accepted = await this.sendCommand(deviceId, data);
     // A button is momentary. Every boolean below `remote` is one, and so is a
     // capability that carries a single value, while a switch such as
@@ -1387,6 +1420,9 @@ class ElectroluxAeg extends utils.Adapter {
       await this.releaseButton(id);
     } else if (accepted) {
       await this.setStateAsync(id, state.val, true);
+      if (capability && capability.key === 'program') {
+        await this.applySelectedProgram(safeDeviceId, capability.container, String(state.val));
+      }
     }
 
     if (this.refreshTimeout) {

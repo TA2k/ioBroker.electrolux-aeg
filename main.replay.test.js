@@ -6,7 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { expect } = require('chai');
-const { createTestAdapter, RAW_ID, SAFE_ID, status } = require('./test/fakeAdapter');
+const { createTestAdapter, doubleOven, RAW_ID, SAFE_ID, status } = require('./test/fakeAdapter');
 
 /**
  * The adapter only reads `val` and `ack`; the rest of ioBroker.State is not part of the replay.
@@ -960,25 +960,53 @@ describe('temperature range of the selected program', () => {
     await adapter.onReady();
     const range = async () => {
       const object = await adapter.getObjectAsync(SAFE_ID + '.control.targetTemperatureC');
-      const { min, max } = /** @type {any} */ (object).common;
-      return [min, max];
+      const { min, max, step } = /** @type {any} */ (object).common;
+      return [min, max, step];
     };
     const select = (program) => adapter.applyStatus(SAFE_ID, { properties: { reported: { program: program } } });
 
     await select('AUGRATIN');
-    expect(await range()).to.deep.equal([80, 300]);
+    expect(await range()).to.deep.equal([80, 300, 5]);
     await select('DEFROST');
-    expect(await range()).to.deep.equal([30, 30]);
+    expect(await range()).to.deep.equal([30, 30, 5]);
     // A push without a program keeps the range.
     await adapter.applyStatus(SAFE_ID, { properties: { reported: { displayTemperatureC: 50 } } });
-    expect(await range()).to.deep.equal([30, 30]);
+    expect(await range()).to.deep.equal([30, 30, 5]);
     await select('GUIDED_UNLISTED');
-    expect(await range()).to.deep.equal([30, 300]);
+    expect(await range()).to.deep.equal([30, 300, 5]);
+  });
+
+  it('applies to a program selected in ioBroker once the cloud accepted it', async () => {
+    const { adapter } = createTestAdapter();
+    await adapter.onReady();
+    const id = adapter.namespace + '.' + SAFE_ID + '.control.';
+    const max = async () => /** @type {any} */ (await adapter.getObjectAsync(id + 'targetTemperatureC')).common.max;
+
+    await adapter.onStateChange(id + 'program', state('DEFROST', false));
+    expect(await max()).to.equal(30);
+
+    adapter.requestClient = () => Promise.reject(new Error('refused'));
+    await adapter.onStateChange(id + 'program', state('AUGRATIN', false));
+    expect(await max()).to.equal(30);
+  });
+
+  it('replaces the step of the previous program', async () => {
+    const { adapter } = createTestAdapter({ routes: doubleOven.routes });
+    await adapter.onReady();
+    const id = SAFE_ID + '.control.upperOven_targetTemperatureF';
+    const common = async () => /** @type {any} */ (await adapter.getObjectAsync(id)).common;
+
+    await adapter.onStateChange(adapter.namespace + '.' + SAFE_ID + '.control.upperOven_program', state('GRILL', false));
+    expect(await common()).to.include({ min: 300, max: 500, step: 25, unit: '°F' });
+    await adapter.onStateChange(adapter.namespace + '.' + SAFE_ID + '.control.upperOven_program', state('KEEP', false));
+    expect(await common()).to.include({ min: 170, max: 170, step: 5 });
+    // The other cavity keeps its own program.
+    const other = await adapter.getObjectAsync(SAFE_ID + '.control.bottomOven_targetTemperatureF');
+    expect(/** @type {any} */ (other).common).to.include({ min: 170, max: 550 });
   });
 });
 
 describe('double oven', () => {
-  const executeCommand = { access: 'write', type: 'string', values: { START: {}, STOPRESET: {} } };
   const reported = (/** @type {string} */ upper, /** @type {string} */ bottom) => ({
     properties: {
       reported: {
@@ -989,14 +1017,7 @@ describe('double oven', () => {
   });
 
   async function start() {
-    const oven = { applianceId: RAW_ID, ...reported('RUNNING', 'OFF') };
-    const result = createTestAdapter({
-      routes: {
-        'api-federation': { applianceDataResults: [oven] },
-        capabilities: { upperOven: { executeCommand }, bottomOven: { executeCommand } },
-        appliance: oven,
-      },
-    });
+    const result = createTestAdapter({ routes: doubleOven.routes });
     await result.adapter.onReady();
     return result;
   }
@@ -1009,6 +1030,25 @@ describe('double oven', () => {
 
     expect(requestsTo(requests, '/command')[0].data).to.deep.equal({ bottomOven: { executeCommand: 'START' } });
     expect(await adapter.getStateAsync(button)).to.deep.equal({ val: false, ack: true });
+  });
+
+  it('warns when remote control of the addressed cavity is switched off', async () => {
+    const { adapter } = await start();
+    const warnings = () =>
+      /** @type {any} */ (adapter).logs.filter((/** @type {string} */ line) => line.includes('Remote control of'));
+    const button = adapter.namespace + '.' + SAFE_ID + '.remote.';
+
+    await adapter.onStateChange(button + 'upperOven_START', state(true, false));
+    expect(warnings()).to.deep.equal([]);
+    await adapter.onStateChange(button + 'bottomOven_START', state(true, false));
+    expect(warnings()).to.have.length(1);
+    expect(warnings()[0]).to.contain(SAFE_ID + ' bottomOven reports "DISABLED"');
+  });
+
+  it('names the states after their cavity', async () => {
+    const { adapter } = await start();
+    const object = await adapter.getObjectAsync(SAFE_ID + '.status.upperOven_running');
+    expect(/** @type {any} */ (object).common.name).to.equal('upperOven: A program is currently in progress');
   });
 
   it('derives the states of each cavity on its own', async () => {

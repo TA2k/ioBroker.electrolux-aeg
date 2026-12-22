@@ -100,7 +100,7 @@ describe('remote command states', () => {
     );
     expect(states.map((state) => state.command)).to.deep.equal(['STOP:RESET']);
     expect(collisions).to.deep.equal([
-      { objectId: 'device.remote.STOP_RESET', command: 'STOP RESET', existing: 'STOP:RESET' },
+      { objectId: 'device.remote.STOP_RESET', name: 'STOP RESET', existing: 'STOP:RESET' },
     ]);
   });
 });

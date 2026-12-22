@@ -21,6 +21,43 @@ const { sanitizeObjectId } = require('../lib/objectIds');
 const RAW_ID = status.applianceId;
 const SAFE_ID = sanitizeObjectId(RAW_ID);
 
+/**
+ * A double oven, written by hand after the documented capability shape: no captured
+ * payload of one exists.
+ */
+function createDoubleOven() {
+  const cavity = {
+    executeCommand: { access: 'write', type: 'string', values: { START: {}, STOPRESET: {} } },
+    program: {
+      access: 'readwrite',
+      type: 'string',
+      values: {
+        BAKE: { targetTemperatureF: { min: 170, max: 550, step: 5 } },
+        GRILL: { targetTemperatureF: { min: 300, max: 500, step: 25 } },
+        KEEP: { targetTemperatureF: { min: 170, max: 170, step: 0 } },
+      },
+    },
+    targetTemperatureF: { access: 'readwrite', type: 'temperature' },
+  };
+  const oven = {
+    applianceId: RAW_ID,
+    properties: {
+      reported: {
+        upperOven: { applianceState: 'RUNNING', timeToEnd: 600, program: 'BAKE', remoteControl: 'ENABLED' },
+        bottomOven: { applianceState: 'OFF', timeToEnd: 0, program: 'BAKE', remoteControl: 'DISABLED' },
+      },
+    },
+  };
+  return {
+    routes: {
+      'api-federation': { applianceDataResults: [oven] },
+      capabilities: { upperOven: cavity, bottomOven: cavity },
+      appliance: oven,
+    },
+  };
+}
+const doubleOven = createDoubleOven();
+
 class FakeAdapter extends EventEmitter {
   constructor(options) {
     super();
@@ -287,4 +324,4 @@ function createTestAdapter(options = {}) {
   return { adapter: adapter, requests: requests, routes: routes, dataDir: dataDir, sockets: FakeWebSocket.created };
 }
 
-module.exports = { createTestAdapter, FakeWebSocket, RAW_ID, SAFE_ID, status, capabilities };
+module.exports = { createTestAdapter, doubleOven, FakeWebSocket, RAW_ID, SAFE_ID, status, capabilities };

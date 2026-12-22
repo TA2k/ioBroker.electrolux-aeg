@@ -8,7 +8,7 @@
 //   npm run pr:objects dump.json   # objects exported from a real instance
 //
 // Without an argument the tree is built by running the adapter against the captured
-// oven payloads (test/fakeAdapter.js), so the check needs no appliance and no account.
+// oven payloads and a double oven (test/fakeAdapter.js), so the check needs no appliance and no account.
 //
 // The checker is not a dependency: `npm run pr:objects` fetches it through npx.
 
@@ -41,9 +41,11 @@ function loadChecker() {
 }
 
 async function buildDump() {
-  const { createTestAdapter } = require('../test/fakeAdapter');
+  const { createTestAdapter, doubleOven, SAFE_ID } = require('../test/fakeAdapter');
   const { adapter } = createTestAdapter();
   await adapter.onReady();
+  const { adapter: doubleOvenAdapter } = createTestAdapter({ routes: doubleOven.routes });
+  await doubleOvenAdapter.onReady();
 
   /** @type {Record<string, any>} */
   const dump = {};
@@ -53,6 +55,11 @@ async function buildDump() {
   // `objects` is the in-memory store of the fake adapter, not part of the real base class.
   for (const [id, object] of /** @type {Map<string, any>} */ (/** @type {any} */ (adapter).objects)) {
     dump[id] = object;
+  }
+  // Both replays use the same appliance id, so the double oven gets one of its own.
+  for (const [id, object] of /** @type {Map<string, any>} */ (/** @type {any} */ (doubleOvenAdapter).objects)) {
+    const renamed = id.replace(SAFE_ID, SAFE_ID + '_double');
+    dump[renamed] = { ...object, _id: renamed };
   }
   // A real dump is JSON, and JSON drops undefined members. Round trip so the check
   // sees the objects as js-controller would have stored them.
