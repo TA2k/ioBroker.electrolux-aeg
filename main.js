@@ -21,12 +21,12 @@ const {
   normalizeSession,
   tokenRequest,
 } = require('./lib/cloudApi');
-const { DERIVED_STATES, deriveStatus, metricsToReported } = require('./lib/derived');
+const { DERIVED_STATES, OVEN_CAVITIES, deriveStatus, metricsToReported } = require('./lib/derived');
 const { emptyShadowKeys, migrateDevice, removeCollapsedValueChannels } = require('./lib/migrations');
 const { FORBIDDEN_CHARS, sanitizeJsonKeys, sanitizeObjectId, stringifyRedactedData } = require('./lib/objectIds');
 const { healthFindings } = require('./lib/health');
 const { DEFAULT_URLS } = require('./lib/regionUrls');
-const { BASE_REMOTE_COMMANDS, buildRemoteStates } = require('./lib/remoteCommands');
+const { BASE_REMOTE_COMMANDS, buildRemoteStates, collectExecuteCommands } = require('./lib/remoteCommands');
 const { loadSession, saveSession, clearSession } = require('./lib/sessionStore');
 const { collectStateMeta, collectShadowTimestamps } = require('./lib/stateMeta');
 
@@ -78,10 +78,11 @@ class ElectroluxAeg extends utils.Adapter {
     });
     this.deviceArray = []; // Raw appliance IDs for API calls.
     this.deviceIdMap = {}; // Sanitized ioBroker ID -> raw appliance ID.
-    this.commandIdMap = {}; // Full remote state ID -> raw API command name.
-    this.derivedState = {}; // Sanitized ioBroker ID -> last derived status, for edge detection.
+    this.commandIdMap = {}; // Full remote state ID -> {command, container} with the raw API names.
+    this.derivedState = {}; // Prefix of the derived states -> last derived status, for edge detection.
     this.capabilityIdMap = {}; // Full control state ID -> {container, key, kind, constValue}.
     this.controlStates = {}; // Sanitized ioBroker ID -> readable control states of that device.
+    this.appliedRanges = new Map(); // Control state ID -> temperature range its object carries.
     this.stateMetaDone = new Set(); // Object ids that already received role and unit.
     // What the page "Health" of admin is told, see lib/health.js.
     /** @type {import('./lib/health').ConfigProblem | null} */
@@ -330,6 +331,9 @@ class ElectroluxAeg extends utils.Adapter {
         constValue: state.constValue,
       };
       await this.extendObject(state.objectId, state.object);
+      if (state.ranges) {
+        this.appliedRanges.set(state.objectId, state.ranges.default);
+      }
     }
     // Keep the readable control states around, so their value can be mirrored from
     // the reported state - otherwise they would go stale as soon as somebody
@@ -358,11 +362,7 @@ class ElectroluxAeg extends utils.Adapter {
   async createRemoteStates(id, capabilities) {
     // Not every appliance exposes executeCommand; the control states must still be
     // created for those.
-    const executeCommand = (capabilities.executeCommand && capabilities.executeCommand.values) || {};
-    const remoteArray = [
-      ...BASE_REMOTE_COMMANDS,
-      ...Object.keys(executeCommand).map(command => ({ command: command, name: command })),
-    ];
+    const remoteArray = [...BASE_REMOTE_COMMANDS, ...collectExecuteCommands(capabilities)];
     const { states, collisions } = buildRemoteStates(remoteArray, id + '.remote');
     for (const collision of collisions) {
       this.log.warn(
@@ -376,7 +376,10 @@ class ElectroluxAeg extends utils.Adapter {
       );
     }
     for (const state of states) {
-      this.commandIdMap[this.namespace + '.' + state.objectId] = state.command;
+      this.commandIdMap[this.namespace + '.' + state.objectId] = {
+        command: state.command,
+        container: state.container,
+      };
       await this.extendObject(state.objectId, state.object);
     }
   }
@@ -569,6 +572,10 @@ class ElectroluxAeg extends utils.Adapter {
       if (!source || typeof source !== 'object') {
         continue;
       }
+      if (state.ranges && typeof source.program === 'string') {
+        // Before the value: js-controller compares a written value with min and max.
+        await this.applyProgramRange(state.objectId, state.ranges, source.program);
+      }
       const value = source[state.key];
       if (value === undefined || value === null) {
         continue;
@@ -582,40 +589,75 @@ class ElectroluxAeg extends utils.Adapter {
   }
 
   /**
+   * Give a temperature the limits of the selected program. A program without limits of
+   * its own, or one the capabilities do not list, gets the default range.
+   *
+   * @param {string} objectId - id of the control state
+   * @param {import('./lib/capabilities').ProgramRanges} ranges
+   * @param {string} program - reported program
+   */
+  async applyProgramRange(objectId, ranges, program) {
+    const range = ranges.programs.get(program) || ranges.default;
+    if (this.appliedRanges.get(objectId) === range) {
+      return;
+    }
+    await this.extendObject(objectId, { common: { ...range } });
+    this.appliedRanges.set(objectId, range);
+  }
+
+  /**
+   * Update the convenience states of the appliance and, on a double oven, of each cavity.
+   *
+   * @param {string} id - sanitized ioBroker device id
+   * @param {any} data - appliance payload
+   */
+  async updateDerivedStates(id, data) {
+    await this.updateDerivedStatesOf(id + '.status.', data);
+    const reported = data && data.properties && data.properties.reported;
+    for (const cavity of OVEN_CAVITIES) {
+      if (reported && reported[cavity]) {
+        await this.updateDerivedStatesOf(id + '.status.' + cavity + '_', {
+          properties: { reported: reported[cavity] },
+        });
+      }
+    }
+  }
+
+  /**
    * Create and update the convenience states (`running`, `finishTime`,
    * `cycleFinished`) derived from the raw payload.
    *
    * The remaining time is not among them: `properties.reported.timeToEnd` already
    * carries it in seconds, with role and unit set by `applyStateMeta`.
    *
-   * @param {string} id - sanitized ioBroker device id
+   * @param {string} prefix - object id the state names are appended to
    * @param {any} data - appliance payload
    */
-  async updateDerivedStates(id, data) {
-    if (!this.derivedState[id]) {
+  async updateDerivedStatesOf(prefix, data) {
+    if (!this.derivedState[prefix]) {
       // Restore the previous cycle state after an adapter restart, otherwise the
       // first payload after a restart would look like a fresh program end.
-      const running = await this.getStateAsync(id + '.status.running');
-      const finishTime = await this.getStateAsync(id + '.status.finishTime');
-      this.derivedState[id] = {
+      const running = await this.getStateAsync(prefix + 'running');
+      const finishTime = await this.getStateAsync(prefix + 'finishTime');
+      this.derivedState[prefix] = {
         running: !!(running && running.val),
         finishTime: finishTime && typeof finishTime.val === 'number' ? finishTime.val : null,
       };
     }
 
-    const derived = deriveStatus(data, this.derivedState[id]);
+    const derived = deriveStatus(data, this.derivedState[prefix]);
     if (!derived) {
       return;
     }
 
     for (const [key, common] of Object.entries(DERIVED_STATES)) {
-      await this.extendObject(id + '.status.' + key, { type: 'state', common: { ...common }, native: {} });
+      await this.extendObject(prefix + key, { type: 'state', common: { ...common }, native: {} });
     }
     for (const key of Object.keys(DERIVED_STATES)) {
-      await this.setStateChangedAsync(id + '.status.' + key, derived[key], true);
+      await this.setStateChangedAsync(prefix + key, derived[key], true);
     }
 
-    this.derivedState[id] = derived;
+    this.derivedState[prefix] = derived;
   }
 
   /**
@@ -1317,14 +1359,14 @@ class ElectroluxAeg extends utils.Adapter {
       data = buildCommandPayload(capability, state.val, programUID);
     } else {
       // The object id segment is sanitized; the API expects the raw command name.
-      const command = this.commandIdMap[id] || id.split('.')[4];
+      const { command, container } = this.commandIdMap[id] || { command: id.split('.')[4], container: null };
 
       if (command === 'Refresh') {
         await this.updateDevices();
         await this.releaseButton(id);
         return;
       }
-      data = { executeCommand: command };
+      data = container ? { [container]: { executeCommand: command } } : { executeCommand: command };
       if (command === 'CustomCommand') {
         try {
           data = JSON.parse(String(state.val));

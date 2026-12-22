@@ -953,3 +953,74 @@ describe('the WebSocket push', () => {
     expect(/** @type {any} */ (adapter).logs.join(' ')).to.contain('Could not parse the WebSocket message');
   });
 });
+
+describe('temperature range of the selected program', () => {
+  it('follows the program and falls back for one the oven does not list', async () => {
+    const { adapter } = createTestAdapter();
+    await adapter.onReady();
+    const range = async () => {
+      const object = await adapter.getObjectAsync(SAFE_ID + '.control.targetTemperatureC');
+      const { min, max } = /** @type {any} */ (object).common;
+      return [min, max];
+    };
+    const select = (program) => adapter.applyStatus(SAFE_ID, { properties: { reported: { program: program } } });
+
+    await select('AUGRATIN');
+    expect(await range()).to.deep.equal([80, 300]);
+    await select('DEFROST');
+    expect(await range()).to.deep.equal([30, 30]);
+    // A push without a program keeps the range.
+    await adapter.applyStatus(SAFE_ID, { properties: { reported: { displayTemperatureC: 50 } } });
+    expect(await range()).to.deep.equal([30, 30]);
+    await select('GUIDED_UNLISTED');
+    expect(await range()).to.deep.equal([30, 300]);
+  });
+});
+
+describe('double oven', () => {
+  const executeCommand = { access: 'write', type: 'string', values: { START: {}, STOPRESET: {} } };
+  const reported = (/** @type {string} */ upper, /** @type {string} */ bottom) => ({
+    properties: {
+      reported: {
+        upperOven: { applianceState: upper, timeToEnd: 600 },
+        bottomOven: { applianceState: bottom, timeToEnd: 0 },
+      },
+    },
+  });
+
+  async function start() {
+    const oven = { applianceId: RAW_ID, ...reported('RUNNING', 'OFF') };
+    const result = createTestAdapter({
+      routes: {
+        'api-federation': { applianceDataResults: [oven] },
+        capabilities: { upperOven: { executeCommand }, bottomOven: { executeCommand } },
+        appliance: oven,
+      },
+    });
+    await result.adapter.onReady();
+    return result;
+  }
+
+  it('sends the command inside its cavity and releases the button', async () => {
+    const { adapter, requests } = await start();
+    const button = adapter.namespace + '.' + SAFE_ID + '.remote.bottomOven_START';
+
+    await adapter.onStateChange(button, state(true, false));
+
+    expect(requestsTo(requests, '/command')[0].data).to.deep.equal({ bottomOven: { executeCommand: 'START' } });
+    expect(await adapter.getStateAsync(button)).to.deep.equal({ val: false, ack: true });
+  });
+
+  it('derives the states of each cavity on its own', async () => {
+    const { adapter } = await start();
+    const value = async (/** @type {string} */ key) =>
+      (await adapter.getStateAsync(SAFE_ID + '.status.' + key))?.val;
+    expect(await value('upperOven_running')).to.equal(true);
+    expect(await value('upperOven_finishTime')).to.be.a('number');
+    expect(await value('bottomOven_running')).to.equal(false);
+
+    await adapter.applyStatus(SAFE_ID, reported('END_OF_CYCLE', 'OFF'));
+    expect(await value('upperOven_cycleFinished')).to.equal(true);
+    expect(await value('bottomOven_cycleFinished')).to.equal(false);
+  });
+});

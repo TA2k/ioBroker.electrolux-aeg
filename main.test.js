@@ -1,7 +1,7 @@
 const { expect } = require('chai');
 const { isTransientFetchError } = require('./lib/apiErrors');
 const { sanitizeJsonKeys, sanitizeObjectId, stringifyRedactedData } = require('./lib/objectIds');
-const { buildRemoteStates } = require('./lib/remoteCommands');
+const { buildRemoteStates, collectExecuteCommands } = require('./lib/remoteCommands');
 
 describe('transient API errors', () => {
   it('detects temporary gateway and timeout failures', () => {
@@ -53,6 +53,44 @@ describe('remote command states', () => {
     expect(states[0].objectId).to.equal('device.remote.STOP_RESET_NOW');
     expect(states[0].command).to.equal('STOP:RESET NOW');
     expect(states[0].object.common.name).to.equal('STOP:RESET NOW');
+  });
+
+  it('names the button of a cavity after it and keeps cavities apart', () => {
+    const { states, collisions } = buildRemoteStates(
+      [
+        { command: 'START' },
+        { command: 'START', container: 'upperOven' },
+        { command: 'START', container: 'bottomOven' },
+      ],
+      'device.remote',
+    );
+    expect(states.map((state) => [state.objectId, state.command, state.container])).to.deep.equal([
+      ['device.remote.START', 'START', null],
+      ['device.remote.upperOven_START', 'START', 'upperOven'],
+      ['device.remote.bottomOven_START', 'START', 'bottomOven'],
+    ]);
+    expect(collisions).to.deep.equal([]);
+  });
+
+  it('collects the commands of every container except the network interface', () => {
+    const executeCommand = { access: 'write', type: 'string', values: { START: {}, STOPRESET: {} } };
+    expect(
+      collectExecuteCommands({
+        executeCommand: executeCommand,
+        upperOven: { executeCommand: executeCommand },
+        networkInterface: { executeCommand: executeCommand },
+        fridge: { targetTemperatureC: {} },
+        broken: null,
+        text: 'nope',
+      }),
+    ).to.deep.equal([
+      { command: 'START', container: null },
+      { command: 'STOPRESET', container: null },
+      { command: 'START', container: 'upperOven' },
+      { command: 'STOPRESET', container: 'upperOven' },
+    ]);
+    expect(collectExecuteCommands({})).to.deep.equal([]);
+    expect(collectExecuteCommands({ executeCommand: { values: null } })).to.deep.equal([]);
   });
 
   it('skips command names that sanitize to an already used object id', () => {
