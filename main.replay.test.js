@@ -6,7 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { expect } = require('chai');
-const { createTestAdapter, doubleOven, RAW_ID, SAFE_ID, status } = require('./test/fakeAdapter');
+const { createTestAdapter, doubleOven, washer, RAW_ID, SAFE_ID, status } = require('./test/fakeAdapter');
 
 /**
  * The adapter only reads `val` and `ack`; the rest of ioBroker.State is not part of the replay.
@@ -1062,5 +1062,168 @@ describe('double oven', () => {
     await adapter.applyStatus(SAFE_ID, reported('END_OF_CYCLE', 'OFF'));
     expect(await value('upperOven_cycleFinished')).to.equal(true);
     expect(await value('bottomOven_cycleFinished')).to.equal(false);
+  });
+});
+
+describe('washing machine', () => {
+  const CONTROL = SAFE_ID + '.control.';
+  const setup = async () => {
+    const context = createTestAdapter({ routes: washer.routes });
+    await context.adapter.onReady();
+    const { adapter, requests } = context;
+    return {
+      adapter,
+      write: (key, val) => adapter.onStateChange(adapter.namespace + '.' + CONTROL + key, state(val, false)),
+      value: async (key) => /** @type {any} */ (await adapter.getStateAsync(CONTROL + key)).val,
+      choice: async (key) => Object.keys(/** @type {any} */ (await adapter.getObjectAsync(CONTROL + key)).common.states),
+      sent: () => requests.filter((request) => request.method === 'put').map((request) => request.data),
+    };
+  };
+
+  it('sends a selection inside its container, with the program, and mirrors the reported one', async () => {
+    const { write, value, sent } = await setup();
+    expect(await value('userSelections_analogTemperature')).to.equal('60_CELSIUS');
+    await write('userSelections_analogTemperature', '40_CELSIUS');
+    expect(sent()).to.deep.equal([{ userSelections: { programUID: 'COTTON', analogTemperature: '40_CELSIUS' } }]);
+  });
+
+  it('sends the program just selected, not the one the appliance reported last', async () => {
+    const { write, sent } = await setup();
+    await write('userSelections_programUID', 'WOOL');
+    await write('userSelections_analogTemperature', '30_CELSIUS');
+    expect(sent()[1]).to.deep.equal({ userSelections: { programUID: 'WOOL', analogTemperature: '30_CELSIUS' } });
+  });
+
+  it('takes a stop time as a number and reads empty while none is set', async () => {
+    const { adapter, write, value, sent } = await setup();
+    expect(await value('stopTime')).to.equal(null);
+    await write('stopTime', 7200);
+    expect(sent()).to.deep.equal([{ stopTime: 7200 }]);
+    const report = (stopTime) => adapter.applyStatus(SAFE_ID, { properties: { reported: { stopTime } } });
+    for (const [reported, expected] of [[0, 0], [3600, 3600], ['INVALID_OR_NOT_SET_TIME', null], [-1, null]]) {
+      await report(reported);
+      expect(await value('stopTime'), String(reported)).to.equal(expected);
+    }
+  });
+
+  it('offers only what the selected program takes', async () => {
+    const { adapter, write, choice } = await setup();
+    const select = (programUID) => adapter.applyStatus(SAFE_ID, { properties: { reported: { userSelections: { programUID } } } });
+    expect(await choice('userSelections_programUID')).to.deep.equal(['COTTON', 'ECO', 'WOOL']);
+
+    await select('ECO');
+    expect(await choice('userSelections_analogTemperature')).to.deep.equal(['40_CELSIUS']);
+    await write('userSelections_programUID', 'WOOL');
+    expect(await choice('userSelections_analogTemperature')).to.deep.equal(['30_CELSIUS', '40_CELSIUS']);
+    expect(await choice('userSelections_analogSpinSpeed')).to.deep.equal(['800_RPM']);
+    await select('UNLISTED');
+    expect(await choice('userSelections_analogTemperature')).to.deep.equal(['30_CELSIUS', '40_CELSIUS', '60_CELSIUS']);
+  });
+
+  it('removes the choice an older version left on the object and keeps the settings of the user', async () => {
+    const { adapter } = createTestAdapter({ routes: washer.routes });
+    const custom = { 'history.0': { enabled: true } };
+    const old = { type: 'string', states: { '-1': '-1' }, custom };
+    await adapter.extendObject(CONTROL + 'stopTime', /** @type {any} */ ({ type: 'state', common: old, native: {} }));
+    await adapter.onReady();
+    const { common } = /** @type {any} */ (await adapter.getObjectAsync(CONTROL + 'stopTime'));
+    expect(common).to.include({ type: 'number', min: 0, max: 86400 });
+    expect(common).to.not.have.property('states');
+    expect(common.custom).to.deep.equal(custom);
+  });
+});
+
+describe('the look after the end of a program', () => {
+  const setup = async () => {
+    const { adapter, requests } = createTestAdapter({ routes: washer.routes });
+    await adapter.onReady();
+    const timers = () => /** @type {any} */ (adapter).timers;
+    const before = new Set(timers());
+    return {
+      adapter,
+      requests,
+      report: (reported) => adapter.applyStatus(SAFE_ID, { properties: { reported } }),
+      looks: () => timers().filter((timer) => !before.has(timer)),
+    };
+  };
+
+  it('asks the cloud once, 70 seconds after the expected end', async () => {
+    const { requests, report, looks } = await setup();
+    await report({ applianceState: 'RUNNING', timeToEnd: 600 });
+    await report({ applianceState: 'RUNNING', timeToEnd: 590 });
+    expect(looks()).to.have.length(1);
+    expect(looks()[0].ms).to.be.within(669000, 670000);
+
+    // The last minute reports no remaining time, which is no reason to drop the look.
+    await report({ applianceState: 'RUNNING', timeToEnd: 0 });
+    expect(looks()).to.have.length(1);
+    const polls = requests.length;
+    looks()[0].handler();
+    expect(requests).to.have.length(polls + 1);
+  });
+
+  it('follows a changed end and is dropped when the program stops or pauses', async () => {
+    const { report, looks } = await setup();
+    for (const applianceState of ['IDLE', 'PAUSED', 'END_OF_CYCLE']) {
+      await report({ applianceState: 'RUNNING', timeToEnd: 600 });
+      await report({ applianceState: 'RUNNING', timeToEnd: 3600 });
+      expect(looks()).to.have.length(1);
+      expect(looks()[0].ms).to.be.above(3600000);
+      await report({ applianceState, timeToEnd: 3600 });
+      expect(looks(), applianceState).to.have.length(0);
+    }
+  });
+
+  it('does not arm a timer for an end no timer can hold, nor after unload', async () => {
+    const { adapter, report, looks } = await setup();
+    await report({ applianceState: 'RUNNING', timeToEnd: 1e9 });
+    expect(looks()).to.have.length(0);
+    await report({ applianceState: 'RUNNING', timeToEnd: 600 });
+    await adapter.onUnload(() => {});
+    expect(looks()).to.have.length(0);
+    await report({ applianceState: 'RUNNING', timeToEnd: 6000 });
+    expect(looks()).to.have.length(0);
+  });
+});
+
+describe('the WebSocket heartbeat', () => {
+  const setup = async () => {
+    const { adapter, sockets } = createTestAdapter({ websocket: true });
+    await adapter.onReady();
+    sockets[0].emit('open');
+    return { adapter, sockets, intervals: () => /** @type {any} */ (adapter).intervals };
+  };
+
+  it('pings within the idle limit of the cloud and keeps a connection that answers', async () => {
+    const { sockets, intervals } = await setup();
+    expect(intervals()).to.have.length(1);
+    expect(intervals()[0].ms).to.be.below(600 * 1000);
+    for (let i = 1; i <= 3; i++) {
+      intervals()[0].handler();
+      expect(sockets[0].pings).to.equal(i);
+      sockets[0].emit('pong');
+    }
+    expect(sockets[0].closed).to.equal(false);
+  });
+
+  it('replaces a connection that does not answer', async () => {
+    const { adapter, sockets, intervals } = await setup();
+    const { handler } = intervals()[0];
+    handler();
+    handler();
+    expect(sockets[0].closed).to.equal(true);
+    expect(intervals()).to.have.length(0);
+    expect(/** @type {any} */ (adapter).timers.filter((/** @type {any} */ timer) => timer.ms === 5000)).to.have.length(1);
+  });
+
+  it('runs for the current connection only and ends with the adapter', async () => {
+    const { adapter, sockets, intervals } = await setup();
+    adapter.connectWebSocket();
+    expect(intervals()).to.have.length(0);
+    sockets[1].emit('open');
+    sockets[0].emit('open');
+    expect(intervals()).to.have.length(1);
+    await adapter.onUnload(() => {});
+    expect(intervals()).to.have.length(0);
   });
 });

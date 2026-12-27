@@ -58,6 +58,54 @@ function createDoubleOven() {
 }
 const doubleOven = createDoubleOven();
 
+/**
+ * A washing machine, written by hand after the shape of published capability documents:
+ * the path of a nested capability is part of its key, while the reported values are nested.
+ */
+function createWasher() {
+  const choice = (...names) => ({ access: 'readwrite', type: 'string', values: Object.fromEntries(names.map(name => [name, {}])) });
+  const washer = {
+    applianceId: RAW_ID,
+    properties: {
+      reported: {
+        applianceState: 'IDLE',
+        stopTime: -1,
+        userSelections: { programUID: 'COTTON', analogTemperature: '60_CELSIUS', analogSpinSpeed: '1400_RPM' },
+      },
+    },
+  };
+  return {
+    routes: {
+      'api-federation': { applianceDataResults: [washer] },
+      capabilities: {
+        stopTime: { access: 'readwrite', type: 'number', min: 0, max: 86400, step: 3600, values: { '-1': {} } },
+        userSelections: { access: 'readwrite', type: 'complex' },
+        'userSelections/analogTemperature': choice('30_CELSIUS', '40_CELSIUS', '60_CELSIUS'),
+        'userSelections/analogSpinSpeed': {
+          access: 'readwrite',
+          type: 'string',
+          values: { '800_RPM': {}, '1400_RPM': {}, DISABLED: { disabled: true } },
+        },
+        'userSelections/programUID': {
+          access: 'readwrite',
+          type: 'string',
+          values: {
+            COTTON: {},
+            ECO: { 'userSelections/analogTemperature': { disabled: true, values: { '40_CELSIUS': {} } } },
+            WOOL: {
+              'userSelections/analogTemperature': { values: { '30_CELSIUS': {}, '40_CELSIUS': {} } },
+              'userSelections/analogSpinSpeed': { values: { '800_RPM': {}, DISABLED: { disabled: true } } },
+            },
+            HIDDEN_TEST: { disabled: true },
+          },
+        },
+      },
+      appliance: washer,
+    },
+  };
+}
+const washer = createWasher();
+
 class FakeAdapter extends EventEmitter {
   constructor(options) {
     super();
@@ -67,6 +115,8 @@ class FakeAdapter extends EventEmitter {
     this.config = {};
     /** @type {Array<{handler: () => void, ms: number}>} */
     this.timers = [];
+    /** @type {Array<{handler: () => void, ms: number}>} */
+    this.intervals = [];
     /** @type {Map<string, any>} */
     this.objects = new Map();
     /** @type {Map<string, {val: any, ack: boolean}>} */
@@ -97,8 +147,16 @@ class FakeAdapter extends EventEmitter {
       common: { ...(existing && existing.common), ...obj.common },
       native: { ...(existing && existing.native), ...obj.native },
     };
+    // Worst case of the real one: a map such as `common.states` is merged, not replaced.
+    if (existing && existing.common.states && obj.common && obj.common.states) {
+      merged.common.states = { ...existing.common.states, ...obj.common.states };
+    }
     this.objects.set(key, merged);
     return merged;
+  }
+
+  async setObjectAsync(id, obj) {
+    this.objects.set(this.fullId(id), { ...obj, _id: this.fullId(id) });
   }
 
   async extendObjectAsync(id, obj) {
@@ -237,6 +295,16 @@ class FakeAdapter extends EventEmitter {
   clearTimeout(timer) {
     this.timers = this.timers.filter((entry) => entry !== timer);
   }
+
+  setInterval(handler, ms) {
+    const interval = { handler: handler, ms: ms };
+    this.intervals.push(interval);
+    return interval;
+  }
+
+  clearInterval(interval) {
+    this.intervals = this.intervals.filter((entry) => entry !== interval);
+  }
 }
 
 /**
@@ -250,6 +318,7 @@ class FakeWebSocket extends EventEmitter {
     this.url = url;
     this.options = options;
     this.closed = false;
+    this.pings = 0;
     FakeWebSocket.created.push(this);
   }
 
@@ -260,6 +329,14 @@ class FakeWebSocket extends EventEmitter {
     }
     this.closed = true;
     this.emit('close');
+  }
+
+  ping() {
+    this.pings++;
+  }
+
+  terminate() {
+    this.close();
   }
 }
 /** @type {FakeWebSocket[]} */
@@ -324,4 +401,4 @@ function createTestAdapter(options = {}) {
   return { adapter: adapter, requests: requests, routes: routes, dataDir: dataDir, sockets: FakeWebSocket.created };
 }
 
-module.exports = { createTestAdapter, doubleOven, FakeWebSocket, RAW_ID, SAFE_ID, status, capabilities };
+module.exports = { createTestAdapter, doubleOven, washer, FakeWebSocket, RAW_ID, SAFE_ID, status, capabilities };

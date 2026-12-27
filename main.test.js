@@ -89,6 +89,12 @@ describe('remote command states', () => {
       { command: 'START', container: 'upperOven' },
       { command: 'STOPRESET', container: 'upperOven' },
     ]);
+    expect(collectExecuteCommands({ 'upperOven/executeCommand': { values: { START: {} } } })).to.deep.equal([
+      { command: 'START', container: 'upperOven' },
+    ]);
+    for (const path of ['networkInterface/executeCommand', '/executeCommand', 'a/b/executeCommand']) {
+      expect(collectExecuteCommands({ [path]: { values: { START: {} } } }), path).to.deep.equal([]);
+    }
     expect(collectExecuteCommands({})).to.deep.equal([]);
     expect(collectExecuteCommands({ executeCommand: { values: null } })).to.deep.equal([]);
   });

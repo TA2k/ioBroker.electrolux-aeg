@@ -12,7 +12,12 @@ const WebSocket = require('ws');
 const alertLabels = require('./lib/alertLabels.json');
 const { LOGIN_FAILURE_HINTS, classifyLoginAnswer, isTransientFetchError } = require('./lib/apiErrors');
 const { ALERT_STATES, summarizeAlerts } = require('./lib/alerts');
-const { buildCapabilityStates, buildCommandPayload, collapseValueLists } = require('./lib/capabilities');
+const {
+  PROGRAM_SELECTORS,
+  buildCapabilityStates,
+  buildCommandPayload,
+  collapseValueLists,
+} = require('./lib/capabilities');
 const {
   BRANDS,
   apiHeaders,
@@ -39,6 +44,12 @@ const LOGOUT_TIMEOUT_MS = 2 * 1000;
 // A 403 that survives a fresh token is not a token problem, so re-authenticating on
 // every reconnect would only hammer the auth endpoint every five seconds.
 const WS_AUTH_REFRESH_MIN_GAP_MS = 60 * 1000;
+// Half of the 600 s after which the cloud drops an idle connection. Whether it counts a
+// ping as activity is not verified; if it does not, the reconnect takes over as before.
+const WS_PING_INTERVAL_MS = 5 * 60 * 1000;
+// More than the minute `finishTime` may be off, so the program is over by then.
+const END_POLL_DELAY_MS = 70 * 1000;
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 /**
  * Object id of a reported value below `<device>.status.properties.reported`.
@@ -82,7 +93,9 @@ class ElectroluxAeg extends utils.Adapter {
     this.derivedState = {}; // Prefix of the derived states -> last derived status, for edge detection.
     this.capabilityIdMap = {}; // Full control state ID -> {container, key, kind, constValue}.
     this.controlStates = {}; // Sanitized ioBroker ID -> readable control states of that device.
-    this.appliedRanges = new Map(); // Control state ID -> temperature range its object carries.
+    this.appliedLimits = new Map(); // Control state ID -> limits of the program its object carries.
+    /** @type {Map<string, {finishTime: number, timer: ioBroker.Timeout | undefined}>} */
+    this.endPolls = new Map(); // Prefix of the derived states -> look planned for the end of its program.
     this.stateMetaDone = new Set(); // Object ids that already received role and unit.
     // What the page "Health" of admin is told, see lib/health.js.
     /** @type {import('./lib/health').ConfigProblem | null} */
@@ -103,6 +116,8 @@ class ElectroluxAeg extends utils.Adapter {
     this.refreshTimeout = null;
     /** @type {ioBroker.Timeout | null | undefined} */
     this.reconnectWebSocketTimeout = null;
+    /** @type {ioBroker.Interval | null | undefined} */
+    this.webSocketPingInterval = null;
     this.unloading = false;
     this.loginTestRunning = false; // A login test from the settings page is in flight.
     this.lastWebSocketAuthRefresh = 0; // Throttle for the token refresh a 403 on the socket triggers.
@@ -330,9 +345,9 @@ class ElectroluxAeg extends utils.Adapter {
         kind: state.kind,
         constValue: state.constValue,
       };
-      await this.extendObject(state.objectId, state.object);
-      if (state.ranges) {
-        this.appliedRanges.set(state.objectId, state.ranges.default);
+      await this.writeControlObject(state.objectId, state.object.common);
+      if (state.limits) {
+        this.appliedLimits.set(state.objectId, state.limits.default);
       }
     }
     // Keep the readable control states around, so their value can be mirrored from
@@ -350,6 +365,24 @@ class ElectroluxAeg extends utils.Adapter {
       }
     }
     this.log.debug('Created ' + states.length + ' control states for ' + id);
+  }
+
+  /**
+   * Write the object of a control state.
+   *
+   * `extendObject` may merge `common.states` into the values already there, so a value no
+   * longer on offer would stay in the list. What the user added to the object is kept.
+   *
+   * @param {string} objectId
+   * @param {Record<string, any>} common - without `states` the object has none afterwards
+   */
+  async writeControlObject(objectId, common) {
+    const existing = /** @type {any} */ (await this.getObjectAsync(objectId));
+    const merged = { ...(existing && existing.common), ...common };
+    if (!common.states) {
+      delete merged.states;
+    }
+    await this.setObjectAsync(objectId, { native: {}, ...existing, type: 'state', common: merged });
   }
 
   /**
@@ -580,9 +613,10 @@ class ElectroluxAeg extends utils.Adapter {
       if (!source || typeof source !== 'object') {
         continue;
       }
-      if (state.ranges && typeof source.program === 'string') {
+      const program = state.limits && source[state.limits.selector];
+      if (typeof program === 'string') {
         // Before the value: js-controller compares a written value with min and max.
-        await this.applyProgramRange(state.objectId, state.ranges, source.program);
+        await this.applyProgramLimits(state.objectId, state.limits, program);
       }
       const value = source[state.key];
       if (value === undefined || value === null) {
@@ -590,27 +624,31 @@ class ElectroluxAeg extends utils.Adapter {
       }
       // An ON/OFF capability is reported either as the literal `ON`/`OFF` or, as the
       // oven does for `cavityLight`, as a real boolean. Only the string needs mapping.
-      const mirrored =
+      let mirrored =
         state.kind === 'onoff' && typeof value !== 'boolean' ? String(value).toUpperCase() === 'ON' : value;
+      if (state.hasUnsetValue && !(Number.isFinite(value) && value >= state.object.common.min)) {
+        // A time that is not set is reported as -1 or as a word, outside of the range.
+        mirrored = null;
+      }
       await this.setStateChangedAsync(state.objectId, mirrored, true);
     }
   }
 
   /**
-   * Give a temperature the limits of the selected program. A program without limits of
-   * its own, or one the capabilities do not list, gets the default range.
+   * Give a control state the limits of the selected program. A program without limits of
+   * its own, or one the capabilities do not list, gets the default ones.
    *
    * @param {string} objectId - id of the control state
-   * @param {import('./lib/capabilities').ProgramRanges} ranges
+   * @param {import('./lib/capabilities').ProgramLimits} limits
    * @param {string} program - reported program
    */
-  async applyProgramRange(objectId, ranges, program) {
-    const range = ranges.programs.get(program) || ranges.default;
-    if (this.appliedRanges.get(objectId) === range) {
+  async applyProgramLimits(objectId, limits, program) {
+    const limit = limits.programs.get(program) || limits.default;
+    if (this.appliedLimits.get(objectId) === limit) {
       return;
     }
-    await this.extendObject(objectId, { common: { ...range } });
-    this.appliedRanges.set(objectId, range);
+    await this.writeControlObject(objectId, limit);
+    this.appliedLimits.set(objectId, limit);
   }
 
   /**
@@ -618,13 +656,13 @@ class ElectroluxAeg extends utils.Adapter {
    * written right after it does not meet the limits of the previous one.
    *
    * @param {string} id - sanitized ioBroker device id
-   * @param {string|null} container - container the `program` capability sits in
+   * @param {string|null} container - container the program capability sits in
    * @param {string} program - selected program
    */
   async applySelectedProgram(id, container, program) {
     for (const state of this.controlStates[id] || []) {
-      if (state.ranges && state.container === container) {
-        await this.applyProgramRange(state.objectId, state.ranges, program);
+      if (state.limits && state.container === container) {
+        await this.applyProgramLimits(state.objectId, state.limits, program);
       }
     }
   }
@@ -687,6 +725,39 @@ class ElectroluxAeg extends utils.Adapter {
     }
 
     this.derivedState[prefix] = derived;
+    this.planEndPoll(prefix, derived);
+  }
+
+  /**
+   * Plan one poll for shortly after a program is expected to end. The cloud does not
+   * reliably push the end, and the next regular poll can be a whole interval away.
+   *
+   * @param {string} prefix - prefix of the derived states the program belongs to
+   * @param {{applianceState: string, running: boolean, finishTime: number|null}} derived
+   */
+  planEndPoll(prefix, derived) {
+    const planned = this.endPolls.get(prefix);
+    const runsDown = derived.running && derived.applianceState !== 'PAUSED';
+    // Without a remaining time the program is at its very end: keep what is planned.
+    if (runsDown && (derived.finishTime === null || (planned && planned.finishTime === derived.finishTime))) {
+      return;
+    }
+    if (planned) {
+      this.clearTimeout(planned.timer);
+      this.endPolls.delete(prefix);
+    }
+    if (!runsDown || derived.finishTime === null || this.unloading) {
+      return;
+    }
+    const delay = Math.max(0, derived.finishTime - Date.now()) + END_POLL_DELAY_MS;
+    if (delay > MAX_TIMEOUT_MS) {
+      return;
+    }
+    const timer = this.setTimeout(() => {
+      this.endPolls.delete(prefix);
+      void this.updateDevices();
+    }, delay);
+    this.endPolls.set(prefix, { finishTime: derived.finishTime, timer });
   }
 
   /**
@@ -987,7 +1058,36 @@ class ElectroluxAeg extends utils.Adapter {
     }
   }
 
+  stopWebSocketPing() {
+    this.webSocketPingInterval && this.clearInterval(this.webSocketPingInterval);
+    this.webSocketPingInterval = null;
+  }
+
+  /**
+   * Ping the connection regularly, and replace one that no longer answers.
+   *
+   * @param {import('ws').WebSocket} socket
+   */
+  startWebSocketPing(socket) {
+    this.stopWebSocketPing();
+    let answered = true;
+    socket.on('pong', () => {
+      answered = true;
+    });
+    this.webSocketPingInterval = this.setInterval(() => {
+      if (!answered) {
+        this.log.debug('WebSocket did not answer the ping');
+        // Emits `close`, which schedules the reconnect.
+        socket.terminate();
+        return;
+      }
+      answered = false;
+      socket.ping();
+    }, WS_PING_INTERVAL_MS);
+  }
+
   connectWebSocket() {
+    this.stopWebSocketPing();
     if (this.reconnectWebSocketTimeout) {
       this.clearTimeout(this.reconnectWebSocketTimeout);
       this.reconnectWebSocketTimeout = null;
@@ -1018,11 +1118,13 @@ class ElectroluxAeg extends utils.Adapter {
     });
     this.ws = socket;
     socket.on('open', () => {
-      // The cloud drops an idle socket after exactly 600 s, so this whole cycle
-      // repeats every ten minutes for as long as the adapter runs. At `info` that
-      // is ~430 lines a day per appliance and drowns out everything else;
-      // `info.connection` already carries the state worth watching.
+      if (this.ws !== socket) {
+        return;
+      }
+      // Reconnects are routine, with every new token and after 600 s idle, so they stay out
+      // of the `info` log; `info.connection` carries the state worth watching.
       this.log.debug('WebSocket connected');
+      this.startWebSocketPing(socket);
     });
     socket.on('message', async (data, isBinary) => {
       // Nothing awaits this listener, so a rejection here would end up as an
@@ -1041,6 +1143,7 @@ class ElectroluxAeg extends utils.Adapter {
       if (this.ws !== socket) {
         return;
       }
+      this.stopWebSocketPing();
       this.log.debug('WebSocket closed');
       this.scheduleWebSocketReconnect();
     });
@@ -1332,6 +1435,11 @@ class ElectroluxAeg extends utils.Adapter {
       this.refreshTokenTimeout && this.clearTimeout(this.refreshTokenTimeout);
       this.reconnectWebSocketTimeout && this.clearTimeout(this.reconnectWebSocketTimeout);
       this.updateInterval && this.clearTimeout(this.updateInterval);
+      this.stopWebSocketPing();
+      for (const { timer } of this.endPolls.values()) {
+        this.clearTimeout(timer);
+      }
+      this.endPolls.clear();
       if (this.ws) {
         try {
           this.ws.close();
@@ -1380,9 +1488,13 @@ class ElectroluxAeg extends utils.Adapter {
       target = capability.container;
       let programUID;
       if (capability.container === 'userSelections') {
-        const program = await this.getStateAsync(
-          safeDeviceId + '.status.properties.reported.userSelections.programUID',
-        );
+        // The control state already carries a program the cloud just accepted, while the
+        // reported one follows with the next update. Sending that would undo the choice.
+        const selected = await this.getStateAsync(safeDeviceId + '.control.userSelections_programUID');
+        const program =
+          selected && selected.ack && selected.val
+            ? selected
+            : await this.getStateAsync(safeDeviceId + '.status.properties.reported.userSelections.programUID');
         programUID = program ? program.val : undefined;
         if (!programUID) {
           this.log.debug('No programUID known for ' + safeDeviceId + ', sending the change without it');
@@ -1420,7 +1532,7 @@ class ElectroluxAeg extends utils.Adapter {
       await this.releaseButton(id);
     } else if (accepted) {
       await this.setStateAsync(id, state.val, true);
-      if (capability && capability.key === 'program') {
+      if (capability && PROGRAM_SELECTORS.includes(capability.key)) {
         await this.applySelectedProgram(safeDeviceId, capability.container, String(state.val));
       }
     }
