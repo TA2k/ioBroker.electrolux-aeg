@@ -8,7 +8,8 @@
 //   npm run pr:objects dump.json   # objects exported from a real instance
 //
 // Without an argument the tree is built by running the adapter against the captured
-// oven payloads and a double oven (test/fakeAdapter.js), so the check needs no appliance and no account.
+// oven payloads, a double oven and a washing machine (test/fakeAdapter.js), so the check
+// needs no appliance and no account.
 //
 // The checker is not a dependency: `npm run pr:objects` fetches it through npx.
 
@@ -41,11 +42,9 @@ function loadChecker() {
 }
 
 async function buildDump() {
-  const { createTestAdapter, doubleOven, SAFE_ID } = require('../test/fakeAdapter');
+  const { createTestAdapter, doubleOven, washer, SAFE_ID } = require('../test/fakeAdapter');
   const { adapter } = createTestAdapter();
   await adapter.onReady();
-  const { adapter: doubleOvenAdapter } = createTestAdapter({ routes: doubleOven.routes });
-  await doubleOvenAdapter.onReady();
 
   /** @type {Record<string, any>} */
   const dump = {};
@@ -56,10 +55,14 @@ async function buildDump() {
   for (const [id, object] of /** @type {Map<string, any>} */ (/** @type {any} */ (adapter).objects)) {
     dump[id] = object;
   }
-  // Both replays use the same appliance id, so the double oven gets one of its own.
-  for (const [id, object] of /** @type {Map<string, any>} */ (/** @type {any} */ (doubleOvenAdapter).objects)) {
-    const renamed = id.replace(SAFE_ID, SAFE_ID + '_double');
-    dump[renamed] = { ...object, _id: renamed };
+  // Every replay uses the same appliance id, so the other appliances get one of their own.
+  for (const [suffix, { routes }] of Object.entries({ _double: doubleOven, _washer: washer })) {
+    const { adapter: other } = createTestAdapter({ routes });
+    await other.onReady();
+    for (const [id, object] of /** @type {Map<string, any>} */ (/** @type {any} */ (other).objects)) {
+      const renamed = id.replace(SAFE_ID, SAFE_ID + suffix);
+      dump[renamed] = { ...object, _id: renamed };
+    }
   }
   // A real dump is JSON, and JSON drops undefined members. Round trip so the check
   // sees the objects as js-controller would have stored them.

@@ -1045,6 +1045,22 @@ describe('double oven', () => {
     expect(warnings()[0]).to.contain(SAFE_ID + ' bottomOven reports "DISABLED"');
   });
 
+  it('checks the cavity of a CustomCommand as well', async () => {
+    const { adapter, requests } = await start();
+    const warnings = () =>
+      /** @type {any} */ (adapter).logs.filter((/** @type {string} */ line) => line.includes('Remote control of'));
+    const send = (/** @type {string} */ payload) =>
+      adapter.onStateChange(adapter.namespace + '.' + SAFE_ID + '.remote.CustomCommand', state(payload, false));
+
+    for (const payload of ['{"upperOven":{"executeCommand":"START"}}', '{"bottomOven":null}', 'null', '5', '[{}]', '{"":{},"a.":{}}']) {
+      await send(payload);
+      expect(warnings(), payload).to.deep.equal([]);
+    }
+    await send('{"bottomOven":{"executeCommand":"START"}}');
+    expect(warnings()).to.have.length(1);
+    expect(requestsTo(requests, '/command')).to.have.length(7);
+  });
+
   it('names the states after their cavity', async () => {
     const { adapter } = await start();
     const object = await adapter.getObjectAsync(SAFE_ID + '.status.upperOven_running');
@@ -1106,6 +1122,42 @@ describe('washing machine', () => {
     }
   });
 
+  it('clears a stop time with an empty value or -1 and reads empty afterwards', async () => {
+    const { write, value, sent } = await setup();
+    for (const cleared of [null, -1]) {
+      await write('stopTime', 7200);
+      await write('stopTime', cleared);
+      expect(await value('stopTime'), String(cleared)).to.equal(null);
+    }
+    expect(sent()).to.deep.equal([{ stopTime: 7200 }, { stopTime: -1 }, { stopTime: 7200 }, { stopTime: -1 }]);
+  });
+
+  it('removes writable states of an older version that send nothing any more', async () => {
+    const command = { access: 'write', type: 'string', values: { UNINSTALL: {} } };
+    const { adapter } = createTestAdapter({
+      routes: {
+        ...washer.routes,
+        capabilities: {
+          ...washer.routes.capabilities,
+          'networkInterface/startUpCommand': command,
+          executeCommand: { access: 'write', type: 'string', values: { START: {}, PAUSE: { disabled: true } } },
+        },
+      },
+    });
+    const old = /** @type {any} */ ({ type: 'state', common: { type: 'boolean' }, native: {} });
+    const gone = [CONTROL + 'networkInterface_startUpCommand', SAFE_ID + '.remote.PAUSE'];
+    for (const id of gone) {
+      await adapter.extendObject(id, old);
+    }
+    await adapter.onReady();
+    for (const id of gone) {
+      expect(await adapter.getObjectAsync(id), id).to.equal(null);
+    }
+    for (const id of [CONTROL + 'stopTime', SAFE_ID + '.remote.START', SAFE_ID + '.remote.CustomCommand']) {
+      expect(await adapter.getObjectAsync(id), id).to.not.equal(null);
+    }
+  });
+
   it('offers only what the selected program takes', async () => {
     const { adapter, write, choice } = await setup();
     const select = (programUID) => adapter.applyStatus(SAFE_ID, { properties: { reported: { userSelections: { programUID } } } });
@@ -1160,6 +1212,50 @@ describe('the look after the end of a program', () => {
     const polls = requests.length;
     looks()[0].handler();
     expect(requests).to.have.length(polls + 1);
+  });
+
+  it('does not repeat while the remaining time stands still, and looks again once it moves', async () => {
+    const { adapter, report, looks } = await setup();
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    const poll = async () => {
+      const [look] = looks();
+      now += look.ms;
+      /** @type {any} */ (adapter).clearTimeout(look);
+      look.handler();
+      await /** @type {any} */ (adapter).runningUpdate;
+    };
+    try {
+      // The poll itself answers nothing about the program, the reports below stand for it.
+      /** @type {any} */ (adapter).pollDevices = async () => {};
+      await report({ applianceState: 'RUNNING', timeToEnd: 100 });
+      await report({ applianceState: 'RUNNING', timeToEnd: 60 });
+      await poll();
+      for (let round = 0; round < 3; round++) {
+        await report({ applianceState: 'RUNNING', timeToEnd: 60 });
+        expect(looks(), 'round ' + round).to.have.length(0);
+        now += 10 * 60 * 1000;
+      }
+      await report({ applianceState: 'RUNNING', timeToEnd: 1200 });
+      expect(looks()).to.have.length(1);
+      // The next program gets a look of its own, even with the same remaining time.
+      await poll();
+      await report({ applianceState: 'IDLE', timeToEnd: 0 });
+      await report({ applianceState: 'RUNNING', timeToEnd: 1200 });
+      expect(looks()).to.have.length(1);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  it('shares a poll that is still in flight and polls again after it', async () => {
+    const { adapter, requests } = await setup();
+    const before = requests.length;
+    await Promise.all([adapter.updateDevices(), adapter.updateDevices()]);
+    expect(requests).to.have.length(before + 1);
+    await adapter.updateDevices();
+    expect(requests).to.have.length(before + 2);
   });
 
   it('follows a changed end and is dropped when the program stops or pauses', async () => {

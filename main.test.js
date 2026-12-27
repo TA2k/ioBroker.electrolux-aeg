@@ -1,7 +1,7 @@
 const { expect } = require('chai');
 const { isTransientFetchError } = require('./lib/apiErrors');
 const { sanitizeJsonKeys, sanitizeObjectId, stringifyRedactedData } = require('./lib/objectIds');
-const { buildRemoteStates, collectExecuteCommands } = require('./lib/remoteCommands');
+const { buildRemoteStates, collectExecuteCommands, obsoleteRemoteIds } = require('./lib/remoteCommands');
 
 describe('transient API errors', () => {
   it('detects temporary gateway and timeout failures', () => {
@@ -96,7 +96,19 @@ describe('remote command states', () => {
       expect(collectExecuteCommands({ [path]: { values: { START: {} } } }), path).to.deep.equal([]);
     }
     expect(collectExecuteCommands({})).to.deep.equal([]);
+    expect(collectExecuteCommands(null)).to.deep.equal([]);
     expect(collectExecuteCommands({ executeCommand: { values: null } })).to.deep.equal([]);
+  });
+
+  it('offers no button for a disabled command and names the one an older version created', () => {
+    const capabilities = { executeCommand: { values: { START: {}, PAUSE: { disabled: true }, RESUME: { disabled: false } } } };
+    const commands = collectExecuteCommands(capabilities);
+    expect(commands.map(({ command }) => command)).to.deep.equal(['START', 'RESUME']);
+    const { states } = buildRemoteStates(commands, 'device.remote');
+    expect(obsoleteRemoteIds(capabilities, 'device.remote', states)).to.deep.equal(['device.remote.PAUSE']);
+    for (const broken of [null, {}, { executeCommand: null }, { executeCommand: { values: 'x' } }]) {
+      expect(obsoleteRemoteIds(broken, 'device.remote', []), JSON.stringify(broken)).to.deep.equal([]);
+    }
   });
 
   it('skips command names that sanitize to an already used object id', () => {

@@ -16,7 +16,9 @@ const {
   PROGRAM_SELECTORS,
   buildCapabilityStates,
   buildCommandPayload,
+  clearsTime,
   collapseValueLists,
+  obsoleteControlIds,
 } = require('./lib/capabilities');
 const {
   BRANDS,
@@ -27,11 +29,21 @@ const {
   tokenRequest,
 } = require('./lib/cloudApi');
 const { DERIVED_STATES, OVEN_CAVITIES, deriveStatus, metricsToReported } = require('./lib/derived');
-const { emptyShadowKeys, migrateDevice, removeCollapsedValueChannels } = require('./lib/migrations');
+const {
+  emptyShadowKeys,
+  migrateDevice,
+  removeCollapsedValueChannels,
+  removeObsoleteTree,
+} = require('./lib/migrations');
 const { FORBIDDEN_CHARS, sanitizeJsonKeys, sanitizeObjectId, stringifyRedactedData } = require('./lib/objectIds');
 const { healthFindings } = require('./lib/health');
 const { DEFAULT_URLS } = require('./lib/regionUrls');
-const { BASE_REMOTE_COMMANDS, buildRemoteStates, collectExecuteCommands } = require('./lib/remoteCommands');
+const {
+  BASE_REMOTE_COMMANDS,
+  buildRemoteStates,
+  collectExecuteCommands,
+  obsoleteRemoteIds,
+} = require('./lib/remoteCommands');
 const { loadSession, saveSession, clearSession } = require('./lib/sessionStore');
 const { collectStateMeta, collectShadowTimestamps } = require('./lib/stateMeta');
 
@@ -91,10 +103,12 @@ class ElectroluxAeg extends utils.Adapter {
     this.deviceIdMap = {}; // Sanitized ioBroker ID -> raw appliance ID.
     this.commandIdMap = {}; // Full remote state ID -> {command, container} with the raw API names.
     this.derivedState = {}; // Prefix of the derived states -> last derived status, for edge detection.
-    this.capabilityIdMap = {}; // Full control state ID -> {container, key, kind, constValue}.
+    this.capabilityIdMap = {}; // Full control state ID -> {container, key, kind, constValue, unsetValue, min}.
     this.controlStates = {}; // Sanitized ioBroker ID -> readable control states of that device.
     this.appliedLimits = new Map(); // Control state ID -> limits of the program its object carries.
-    /** @type {Map<string, {finishTime: number, timer: ioBroker.Timeout | undefined}>} */
+    /** @type {Promise<void> | null} */
+    this.runningUpdate = null; // Poll in flight, shared by everything that asks for one.
+    /** @type {Map<string, {finishTime: number, remaining: number|null, done: boolean, timer: ioBroker.Timeout | undefined}>} */
     this.endPolls = new Map(); // Prefix of the derived states -> look planned for the end of its program.
     this.stateMetaDone = new Set(); // Object ids that already received role and unit.
     // What the page "Health" of admin is told, see lib/health.js.
@@ -314,6 +328,7 @@ class ElectroluxAeg extends utils.Adapter {
    */
   async createControlStates(id, capabilities) {
     const { states, skipped, collisions } = buildCapabilityStates(capabilities, id + '.control');
+    await this.removeObsoleteStates(obsoleteControlIds(capabilities, id + '.control', states));
     if (!states.length) {
       return;
     }
@@ -344,6 +359,8 @@ class ElectroluxAeg extends utils.Adapter {
         key: state.key,
         kind: state.kind,
         constValue: state.constValue,
+        unsetValue: state.unsetValue,
+        min: state.object.common.min,
       };
       await this.writeControlObject(state.objectId, state.object.common);
       if (state.limits) {
@@ -365,6 +382,21 @@ class ElectroluxAeg extends utils.Adapter {
       }
     }
     this.log.debug('Created ' + states.length + ' control states for ' + id);
+  }
+
+  /**
+   * Delete writable states of an older version that no longer send anything.
+   *
+   * @param {string[]} objectIds
+   */
+  async removeObsoleteStates(objectIds) {
+    for (const objectId of objectIds) {
+      await removeObsoleteTree(
+        this,
+        objectId,
+        'Removed "' + objectId + '": the adapter does not offer this setting or command any more.',
+      );
+    }
   }
 
   /**
@@ -397,6 +429,7 @@ class ElectroluxAeg extends utils.Adapter {
     // created for those.
     const remoteArray = [...BASE_REMOTE_COMMANDS, ...collectExecuteCommands(capabilities)];
     const { states, collisions } = buildRemoteStates(remoteArray, id + '.remote');
+    await this.removeObsoleteStates(obsoleteRemoteIds(capabilities, id + '.remote', states));
     for (const collision of collisions) {
       this.log.warn(
         'Remote command "' +
@@ -441,13 +474,10 @@ class ElectroluxAeg extends utils.Adapter {
    * with it.
    *
    * @param {string} safeDeviceId - sanitized ioBroker device id
-   * @param {string|null} container - raw name of the container the command goes to, e.g. a cavity
+   * @param {string[]} containers - raw names of the containers the command goes to, e.g. a cavity
    */
-  async warnIfRemoteControlDisabled(safeDeviceId, container) {
-    const paths = [['remoteControl']];
-    if (container) {
-      paths.push([container, 'remoteControl']);
-    }
+  async warnIfRemoteControlDisabled(safeDeviceId, containers) {
+    const paths = [['remoteControl'], ...containers.map(container => [container, 'remoteControl'])];
     for (const path of paths) {
       const state = await this.getStateAsync(reportedId(safeDeviceId, path));
       if (!state || state.val === undefined || state.val === null) {
@@ -626,7 +656,7 @@ class ElectroluxAeg extends utils.Adapter {
       // oven does for `cavityLight`, as a real boolean. Only the string needs mapping.
       let mirrored =
         state.kind === 'onoff' && typeof value !== 'boolean' ? String(value).toUpperCase() === 'ON' : value;
-      if (state.hasUnsetValue && !(Number.isFinite(value) && value >= state.object.common.min)) {
+      if (state.unsetValue !== undefined && !(Number.isFinite(value) && value >= state.object.common.min)) {
         // A time that is not set is reported as -1 or as a word, outside of the range.
         mirrored = null;
       }
@@ -732,15 +762,25 @@ class ElectroluxAeg extends utils.Adapter {
    * Plan one poll for shortly after a program is expected to end. The cloud does not
    * reliably push the end, and the next regular poll can be a whole interval away.
    *
+   * A program that is still running after that poll gets another one only when its
+   * remaining time has changed: an appliance that went offline reports the same one for ever.
+   *
    * @param {string} prefix - prefix of the derived states the program belongs to
-   * @param {{applianceState: string, running: boolean, finishTime: number|null}} derived
+   * @param {{applianceState: string, running: boolean, remaining: number|null, finishTime: number|null}} derived
    */
   planEndPoll(prefix, derived) {
     const planned = this.endPolls.get(prefix);
     const runsDown = derived.running && derived.applianceState !== 'PAUSED';
     // Without a remaining time the program is at its very end: keep what is planned.
-    if (runsDown && (derived.finishTime === null || (planned && planned.finishTime === derived.finishTime))) {
+    if (runsDown && derived.finishTime === null) {
       return;
+    }
+    if (runsDown && planned) {
+      const sameRemaining = derived.remaining === null || derived.remaining === planned.remaining;
+      if (planned.done ? sameRemaining : planned.finishTime === derived.finishTime) {
+        planned.remaining = derived.remaining === null ? planned.remaining : derived.remaining;
+        return;
+      }
     }
     if (planned) {
       this.clearTimeout(planned.timer);
@@ -753,11 +793,15 @@ class ElectroluxAeg extends utils.Adapter {
     if (delay > MAX_TIMEOUT_MS) {
       return;
     }
+    const { finishTime, remaining } = derived;
     const timer = this.setTimeout(() => {
-      this.endPolls.delete(prefix);
+      const entry = this.endPolls.get(prefix);
+      if (entry) {
+        entry.done = true;
+      }
       void this.updateDevices();
     }, delay);
-    this.endPolls.set(prefix, { finishTime: derived.finishTime, timer });
+    this.endPolls.set(prefix, { finishTime, remaining, done: false, timer });
   }
 
   /**
@@ -1028,7 +1072,22 @@ class ElectroluxAeg extends utils.Adapter {
     }
   }
 
-  async updateDevices() {
+  /**
+   * Poll every appliance. Several triggers ask for a poll, so one that is still in flight
+   * is shared instead of running a second one next to it.
+   *
+   * @returns {Promise<void>}
+   */
+  updateDevices() {
+    if (!this.runningUpdate) {
+      this.runningUpdate = this.pollDevices().finally(() => {
+        this.runningUpdate = null;
+      });
+    }
+    return this.runningUpdate;
+  }
+
+  async pollDevices() {
     for (const rawId of this.deviceArray) {
       const url = this.urls.api + '/appliance/api/v2/appliances/' + rawId;
       try {
@@ -1482,10 +1541,7 @@ class ElectroluxAeg extends utils.Adapter {
 
     /** @type {any} */
     let data;
-    /** @type {string|null} */
-    let target = null;
     if (capability) {
-      target = capability.container;
       let programUID;
       if (capability.container === 'userSelections') {
         // The control state already carries a program the cloud just accepted, while the
@@ -1510,7 +1566,6 @@ class ElectroluxAeg extends utils.Adapter {
         await this.releaseButton(id);
         return;
       }
-      target = container;
       data = buildCommandPayload({ container, key: 'executeCommand', kind: 'plain' }, command);
       if (command === 'CustomCommand') {
         try {
@@ -1522,7 +1577,11 @@ class ElectroluxAeg extends utils.Adapter {
       }
     }
 
-    await this.warnIfRemoteControlDisabled(safeDeviceId, target);
+    // Read from the payload, so a CustomCommand is checked like a button.
+    const containers = Object.keys(data || {}).filter(
+      key => /^\w+$/.test(key) && data[key] && typeof data[key] === 'object',
+    );
+    await this.warnIfRemoteControlDisabled(safeDeviceId, containers);
     const accepted = await this.sendCommand(deviceId, data);
     // A button is momentary. Every boolean below `remote` is one, and so is a
     // capability that carries a single value, while a switch such as
@@ -1531,7 +1590,7 @@ class ElectroluxAeg extends utils.Adapter {
     if (isButton) {
       await this.releaseButton(id);
     } else if (accepted) {
-      await this.setStateAsync(id, state.val, true);
+      await this.setStateAsync(id, capability && clearsTime(capability, state.val) ? null : state.val, true);
       if (capability && PROGRAM_SELECTORS.includes(capability.key)) {
         await this.applySelectedProgram(safeDeviceId, capability.container, String(state.val));
       }
