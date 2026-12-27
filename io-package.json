@@ -1,8 +1,21 @@
 {
   "common": {
     "name": "electrolux-aeg",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "news": {
+      "1.2.0": {
+        "en": "start and stop buttons for each cavity of a double oven, correct finish time for a delayed start, temperature limits follow the selected program; settings of washing machines are sent correctly and offer only what the program allows, start and stop time can be set",
+        "de": "Start- und Stopp-Buttons für jeden Garraum eines Doppelofens, richtige Endzeit bei verzögertem Start, Temperaturgrenzen folgen dem gewählten Programm; Einstellungen von Waschmaschinen werden richtig gesendet und bieten nur an, was das Programm erlaubt, Start- und Stoppzeit sind einstellbar",
+        "ru": "кнопки запуска и остановки для каждой камеры двойной духовки, правильное время окончания при отложенном старте, пределы температуры соответствуют выбранной программе; настройки стиральных машин отправляются правильно и предлагают только допустимое для программы, время запуска и остановки можно задать",
+        "pt": "botões de início e paragem para cada cavidade de um forno duplo, hora de fim correta com início diferido, os limites de temperatura seguem o programa selecionado; as definições das máquinas de lavar são enviadas corretamente e oferecem apenas o que o programa permite, as horas de início e de fim podem ser definidas",
+        "nl": "start- en stopknoppen voor elke ovenruimte van een dubbele oven, juiste eindtijd bij een uitgestelde start, temperatuurgrenzen volgen het gekozen programma; instellingen van wasmachines worden correct verzonden en bieden alleen wat het programma toestaat, start- en stoptijd zijn instelbaar",
+        "fr": "boutons de démarrage et d'arrêt pour chaque cavité d'un four double, heure de fin correcte en cas de départ différé, les limites de température suivent le programme sélectionné; les réglages des lave-linge sont envoyés correctement et ne proposent que ce que le programme permet, les heures de départ et d'arrêt sont réglables",
+        "it": "pulsanti di avvio e arresto per ogni cavità di un forno doppio, ora di fine corretta con avvio ritardato, i limiti di temperatura seguono il programma selezionato; le impostazioni delle lavatrici vengono inviate correttamente e offrono solo ciò che il programma consente, gli orari di avvio e arresto sono impostabili",
+        "es": "botones de inicio y parada para cada cavidad de un horno doble, hora de fin correcta con inicio diferido, los límites de temperatura siguen el programa seleccionado; los ajustes de las lavadoras se envían correctamente y solo ofrecen lo que permite el programa, las horas de inicio y parada se pueden ajustar",
+        "pl": "przyciski startu i zatrzymania dla każdej komory podwójnego piekarnika, poprawny czas zakończenia przy opóźnionym starcie, limity temperatury zgodne z wybranym programem; ustawienia pralek są wysyłane poprawnie i oferują tylko to, na co pozwala program, można ustawić czas startu i zatrzymania",
+        "uk": "кнопки запуску та зупинки для кожної камери подвійної духовки, правильний час завершення при відкладеному старті, межі температури відповідають вибраній програмі; налаштування пральних машин надсилаються правильно й пропонують лише дозволене програмою, час запуску та зупинки можна задати",
+        "zh-cn": "双腔烤箱的每个腔体都有启动和停止按钮，延迟启动时结束时间正确，温度范围随所选程序变化；洗衣机设置可正确发送，并且只提供所选程序允许的选项，可设置启动和停止时间"
+      },
       "1.1.0": {
         "en": "the page \"Health\" of admin 8.4.0 and later shows invalid settings, a failed login and appliances without cloud connection",
         "de": "die Seite „Health“ von Admin 8.4.0 und neuer zeigt ungültige Einstellungen, eine fehlgeschlagene Anmeldung und Geräte ohne Cloud-Verbindung",
@@ -80,19 +93,6 @@
         "pl": "stare pliki changelog wykluczone z publikacji npm, zaostrzono oczyszczanie identyfikatorów obiektów i uporządkowano uwagi z przeglądu",
         "uk": "старі файли changelog виключено з npm-публікації, очищення ідентифікаторів об'єктів посилено, зауваження рев'ю прибрано",
         "zh-cn": "从 npm 发布中排除旧 changelog 文件，收紧对象 ID 清理，并清理评审备注"
-      },
-      "0.0.11": {
-        "en": "republished the latest repository review fixes with npm provenance and cleaned up obsolete ESLint and Prettier dependencies",
-        "de": "Latest-Repository-Review-Fixes mit npm-Provenance neu veröffentlicht und veraltete ESLint- und Prettier-Abhängigkeiten bereinigt",
-        "ru": "повторно опубликованы исправления для проверки latest-репозитория с npm provenance и очищены устаревшие зависимости ESLint и Prettier",
-        "pt": "correções da revisão do repositório latest republicadas com proveniência npm e dependências obsoletas do ESLint e Prettier removidas",
-        "nl": "latest-repository-reviewfixes opnieuw gepubliceerd met npm-provenance en verouderde ESLint- en Prettier-afhankelijkheden opgeschoond",
-        "fr": "correctifs de revue du dépôt latest republiés avec la provenance npm et dépendances ESLint/Prettier obsolètes nettoyées",
-        "it": "correzioni della revisione del repository latest ripubblicate con provenienza npm e dipendenze ESLint/Prettier obsolete ripulite",
-        "es": "correcciones de revisión del repositorio latest republicadas con procedencia npm y dependencias obsoletas de ESLint y Prettier limpiadas",
-        "pl": "poprawki przeglądu repozytorium latest opublikowane ponownie z npm provenance oraz usunięto przestarzałe zależności ESLint i Prettier",
-        "uk": "виправлення перевірки latest-репозиторію повторно опубліковано з npm provenance та очищено застарілі залежності ESLint і Prettier",
-        "zh-cn": "使用 npm provenance 重新发布 latest 仓库审核修复，并清理过时的 ESLint 和 Prettier 依赖"
       }
     },
     "titleLang": {

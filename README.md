@@ -70,7 +70,7 @@ From admin 8.4.0 on, the page **Health** in admin also lists what only this adap
 
 ## Changelog
 
-### **WORK IN PROGRESS**
+### 1.2.0 (2026-12-27)
 - Fixed `status.finishTime` for a delayed start: it now includes the wait instead of only the duration of the program.
 - Double ovens now have start and stop buttons as well as `running`, `finishTime` and `cycleFinished` for each cavity. The ice maker of a fridge can be switched on and off.
 - Target temperatures in Fahrenheit now have the unit °F instead of °C.
@@ -113,10 +113,6 @@ From admin 8.4.0 on, the page **Health** in admin also lists what only this adap
 - Redact WebSocket debug logs instead of logging the raw payload.
 - Await the logout request during unload and give it a shorter timeout than regular requests.
 - Update axios to 1.19.0.
-
-### 0.0.13 (2026-07-04)
-
-- Trim old `common.news` entries for repository review.
 
 Older changes are documented in [CHANGELOG_OLD.md](CHANGELOG_OLD.md).
 

@@ -1,4 +1,9 @@
 # Older changes
+
+## 0.0.13 (2026-07-04)
+
+- Trim old `common.news` entries for repository review.
+
 ## 0.0.12 (2026-07-04)
 
 - Exclude `CHANGELOG_OLD.md` and test files from npm publishing.
